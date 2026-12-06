@@ -1,0 +1,86 @@
+{
+  "schema": [
+    {
+      "name": "playerMaxHealth",
+      "type": "number",
+      "label": "Hero Max Health",
+      "default": 200,
+      "min": 100,
+      "max": 400,
+      "step": 20
+    },
+    {
+      "name": "enemyDamageScale",
+      "type": "number",
+      "label": "Enemy Damage Scale",
+      "default": 1.0,
+      "min": 0.4,
+      "max": 2.0,
+      "step": 0.1
+    },
+    {
+      "name": "ultimateChargeRate",
+      "type": "number",
+      "label": "Ultimate Charge Rate",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.5,
+      "step": 0.1
+    },
+    {
+      "name": "moveSpeed",
+      "type": "number",
+      "label": "Hero Sprint Speed",
+      "default": 28.5,
+      "min": 10,
+      "max": 48,
+      "step": 0.5
+    },
+    {
+      "name": "jumpPower",
+      "type": "number",
+      "label": "Base Jump Impulse",
+      "default": 16,
+      "min": 10,
+      "max": 28,
+      "step": 1
+    },
+    {
+      "name": "gravity",
+      "type": "number",
+      "label": "Gravity",
+      "default": -28,
+      "min": -45,
+      "max": -12,
+      "step": 1
+    },
+    {
+      "name": "trafficCount",
+      "type": "number",
+      "label": "City Traffic Vehicles",
+      "default": 22,
+      "min": 8,
+      "max": 32,
+      "step": 2
+    },
+    {
+      "name": "fov",
+      "type": "number",
+      "label": "Field of View",
+      "default": 62,
+      "min": 45,
+      "max": 90,
+      "step": 1
+    }
+  ],
+  "values": {
+    "playerMaxHealth": 200,
+    "enemyDamageScale": 1.0,
+    "ultimateChargeRate": 1.0,
+    "moveSpeed": 28.5,
+    "jumpPower": 16,
+    "gravity": -28,
+    "trafficCount": 22,
+    "fov": 62
+  }
+}
