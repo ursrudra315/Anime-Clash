@@ -147,6 +147,13 @@ declare module 'three' {
     export type PlaneGeometry = any;
     export type CylinderGeometry = any;
     export type IcosahedronGeometry = any;
+    export type BufferGeometry = any;
+    export type BufferAttribute = any;
+    export type HemisphereLight = any;
+    export type ShaderMaterial = any;
+    export type SpriteMaterial = any;
+    export type TubeGeometry = any;
+    export type DataTexture = any;
   }
   export = THREE;
 }

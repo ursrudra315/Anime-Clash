@@ -1,0 +1,155 @@
+{
+  "title": "ANIME LEGENDS: CLASH",
+  "language": [
+    "en"
+  ],
+  "hook": "Unleash superpowered chaos across downtown",
+  "game_overview": "Two Heroes. Four Bosses. Zero Standing Skyscrapers.",
+  "artstyle": "anime",
+  "genre": "action_adventure",
+  "winning_condition": "Defeat all 6 escalating Multi-Villain Wave Squads culminating in the Wave 6 Final Gauntlet (VEXUS + TITAN-X + RYUJIN) to unlock procedural Endless Squad Waves.",
+  "losing_condition": "The hero's health reaches zero from boss melee combos, slash waves, shoulder lasers, or void lightning strikes.",
+  "player_mode": "single_player",
+  "supported_orientations": [
+    "landscape",
+    "portrait"
+  ],
+  "input_methods": [
+    "keyboard",
+    "mouse",
+    "touch"
+  ],
+  "score_options": {
+    "score_type": "points",
+    "score_order": "higher_is_better"
+  },
+  "low_end_device_support": false,
+  "mobile_playable": true,
+  "content_descriptors": [
+    "violence"
+  ],
+  "controls": [
+    {
+      "input": "W / A / S / D or Arrow Keys / Touch: Left-thumb floating stick",
+      "action": "Move, sprint, or orbit-strafe around the locked-on boss."
+    },
+    {
+      "input": "Mouse Look / TAB or Middle-Click (Target Lock-On)",
+      "action": "Orbit the third-person camera or lock smoothly onto the active boss with auto-aim."
+    },
+    {
+      "input": "F or Hold Right-Click (Block & Perfect Parry) / Shift (Dash)",
+      "action": "Raise hexagonal energy guard (-70% damage) or time within 0.25s for Perfect Parry (+35% Ult, boss stunned 1.5s)."
+    },
+    {
+      "input": "LMB / E / Q / R / Space",
+      "action": "3-phase attacks (LMB/E), Ultimate & Power Clash (Q + spam Space/LMB), 18s Awakening Transformation (R at 100%), and Jump/Flight (Space)."
+    },
+    {
+      "input": "Key T (Sandbox / Training Tools)",
+      "action": "Open quick slide-out menu to reset city destruction, jump to Wave 1-4, switch heroes mid-fight, toggle Photo Mode, or switch Day/Sunset/Neon Night."
+    }
+  ],
+  "sections": [
+    {
+      "title": "Touch Controls Plan",
+      "content": "Rendered as an HTML DOM sibling overlay outside the 3D canvas and shown automatically on touch devices while keyboard and mouse remain active every frame. Left thumb uses a floating analog stick for omnidirectional movement; right thumb drags the play surface to steer camera aim and taps up to three compact action triggers (at most one held Jump/Charge control plus Strike/Skill/Ultimate taps), alongside top-bar hero swap pills.",
+      "summary": "Left-thumb floating analog stick with right-thumb camera drag and compact action triggers."
+    },
+    {
+      "title": "Design Pillars",
+      "content": "1. Instant Power Switching: Seamlessly hot-swap among four distinct hero kits mid-air or mid-combo with keys 1-4. 2. Kinetic City Playground: Every cruising car, parked sedan, and street crate reacts to superpower shockwaves with flying physics and explosions. 3. Vertical Freedom: Scale, leap, fly, or grapple across a dense 5x5 skyscraper skyline. 4. Escalating Alert Showdown: Five rising city defense tiers culminating in a rooftop-shaking rival boss duel.",
+      "summary": "Four-hero power fantasy, reactive city destruction, and escalating vertical combat."
+    },
+    {
+      "title": "Core Loop",
+      "content": "Choose a two-hero tag team from six stylized block-rig heroes (VALKOR, HELION, TORREN, KINETO, SOLVEX, ZANSEI) on the live 3D Character Select stage featuring procedural portrait cards, stats, and move lists. Enter the 400x400 downtown battleground and duel escalating Villain Boss squads with dramatic Royal Entrances and synthesized cues. Defeating a wave heals 40% HP and presents 3 Upgrade Cards (+25% Attack Damage, +20% Speed & Jump, or Full Heal + 30% Faster Cooldowns) leading into Endless Mode.",
+      "summary": "Select two of six chunky block-rig heroes (Main + Partner Ally), duel escalating Villain Boss squads with between-wave upgrades, and push Endless Mode."
+    },
+    {
+      "title": "Core Mechanics",
+      "content": "1. Target Lock-On (TAB / Middle-Click) & Block / Perfect Parry (Hold F / RMB): Locks camera and auto-aims all attacks onto the boss with a rotating diamond chest reticle; holding block raises a translucent hexagonal barrier (-70% damage), while timing within 0.25s triggers a golden Perfect Parry (metallic CLANG, 0.35s slow-mo, 1.5s boss stun, +35% Ultimate Energy). 2. Boss Phase 2 Enrage (50% HP) & Power Clash: Bosses pause 1.5s to unleash an enrage shockwave, gain a glowing aura, darkened sky, +25% attack speed, and Phase 2 moves (Bruiser 3x flaming slams, Samurai 2 slashing red shadow clones, Titan Mech 180-deg sweeping purple laser, Void Overlord orbiting rubble & meteor volley). Firing Q while a boss charges triggers a 4s side-camera Power Clash tug-of-war (spam Space/LMB). 3. Hero Awakening (R at 100%, 18s): 1.2s zoom-in roar + darkened wind atmosphere granting Titan-Zero dark upper-face veil, zero E cooldown & crater LMB punches; Solaris gold hair, crackling arcs, faster flight & 2x beam width; Kaze blazing aura with 3 animated energy tails & 5 faster clones; Vector radiant white outfit, floating shoulder cloud ring, super bounce & giant punches. 4. Polish & Sandbox (T): 3D comic impact text sprites (SMASH!, KRACK!, BOOM!, SLASH!, SHING!, ZAP!, VROOOM!, CLANG!), 1.2s slow-mo ragdoll KO camera with sky light beam, procedural Web Audio battle synth soundtrack (+15% tempo in Phase 2), 6 explosive fuel tanker trucks, and Key T Sandbox Tools panel.",
+      "summary": "Target Lock-On, Block & Perfect Parry, Boss Phase 2 Enrage, 4s Action Power Clash, 18s Hero Awakening (R), 3D Comic Impact Sprites, 1.2s KO Finisher, Explosive Fuel Tankers, and Sandbox Tools (T)."
+    },
+    {
+      "title": "3D Camera & Movement Alignment",
+      "content": "3D Coordinate System: Standard Three.js right-handed space (+Y up, +X right, -Z forward). Camera Perspective: Smooth third-person over-the-shoulder follow camera with Pointer Lock mouse-look (ESC unlocks/pauses), pitch clamping, building occlusion pullback, dynamic FOV widening during sprint/flight, and heavy impact camera shake. Movement Physics: Smooth delta-time kinematic/impulse character controller with clean AABB skyscraper collision, rooftop landing detection, wall-run traction, elastic tether pendulum physics, and 3D flight thrust. Asset Orientation: All procedural hero rigs, vehicles, drones, walkers, and the boss face -Z natively.",
+      "summary": "Third-person mouse-look follow camera aligned with Three.js -Z forward coordinates."
+    },
+    {
+      "title": "3D Scene & Environment Structure",
+      "content": "Atmospheric Theme: Vibrant golden-hour anime metropolis with crisp directional shadows, warm amber sun key light, cool azure skylight bounce, and high-contrast cel-inspired color separation. Physically calibrated high-intensity lighting (ambient >= 1.5, sun >= 3.0, dynamic hemisphere rig). World Structure: 100% procedural 5x5 city block downtown arena featuring varied skyscraper heights, canvas-textured glowing window facades, asphalt road grid with lane markings, raised sidewalks, streetlamps, cruising vehicles, destructible crates, and accessible rooftops. Hazard Affordance: Enemy projectiles, drone lasers, and boss attacks use glowing crimson-violet emissive shaders and expanding warning rings. UI Safe Zones: All HUD bars, Alert Tier chevrons, ability cooldown dock, boss bar, and radar sit in clean TailwindCSS safe zones outside center gameplay.",
+      "summary": "Golden-hour sunlit 5x5 anime metropolis with high-intensity lighting and procedural architecture."
+    },
+    {
+      "title": "Characters & Enemies",
+      "content": "Six dedicated articulated block-rig builders aligned natively to -Z forward with upright 512x512 3-expression CanvasTexture faces and cel-lined outfit textures: VALKOR (electric-cobalt suit, white 4-segment cape, upright Shadow Veil, Shockwave Combo, Flurry Barrage, Apex Shatter & 3 finishers); HELION (celestial pearl-indigo tunic, setGoldenHair flare, 3D supersonic flight, Vanish Follow-Up, Starlight Cannon & 3 finishers); TORREN (storm-teal & charcoal track jacket, cyclone plate, backward ribbons, 3 amber tails, Holo-Decoys, Tempest Vortex & 3 finishers); KINETO (open burgundy vest, aviator cap, zero-GC elastic stretch, setRadiantForm cloud ring, Coil Grapple, Piston Volley, Giant Magma Slam & 3 finishers); SOLVEX (obsidian-indigo sovereign coat, toggleable visor, prismOrbsGroup, Spatial Glide, Zero-Point Barrier, Prism Convergence & 3 finishers); ZANSEI (midnight-pine open ronin coat, ribbed jade-gold obi sash, 10-tuft layered jade hair, toggleable headband, 3 curved katanas, 9-blade phantomBladesGroup, Iron Parry Counter, Tri-Blade Storm, Cross-Slash Dash, Gale Crescents, Emerald Wyrm Surge & 3 finishers). Boss Rush villains: KAIRO, RYUJIN, TITAN-X, and VEXUS.",
+      "summary": "Six custom-built articulated block-rig heroes (VALKOR, HELION, TORREN, KINETO, SOLVEX, ZANSEI) against four Boss Rush villains."
+    },
+    {
+      "title": "Fairness Tools",
+      "content": "A circular radar displays the 5x5 city block grid, player facing arrow, nearby hostile blips (red), and the Tier-5 boss beacon (violet). Ability dock icons show live cooldown sweeps and Ultimate charge percentage. Telegraphed red impact rings warn before boss ground slams, and hit flash indicators clarify damage direction.",
+      "summary": "Circular city radar, ability cooldown timers, ground target rings, and boss telemetry."
+    },
+    {
+      "title": "Juice & Game Feel",
+      "content": "Landing Q Ultimates or shattering a Meteor triggers a 70ms black-and-white inverted manga impact frame, hit-stop micro-freeze, anime edge speedlines, bass-drop synth audio, and glowing cracked scorch craters on the asphalt. Chaining hits, car throws, and mid-air hero swaps climbs the Style Rank meter from D through SSS.",
+      "summary": "70ms B&W inverted manga impact frames, Style Rank (D to SSS), glowing asphalt craters, and Web Audio synth SFX."
+    },
+    {
+      "title": "Social Mechanics & Audience",
+      "content": "Designed for single-player sandbox combat enthusiasts who enjoy fast hero switching, open-city physics chaos, and chasing high Destruction Scores on the global leaderboard.",
+      "summary": "Single-player high-score sandbox action tailored for superhero and anime combat fans."
+    },
+    {
+      "title": "Accessibility",
+      "content": "Distinct hero silhouettes and high-contrast threat glows aid visual parsing. Includes one-click audio mute, ESC pause/unlock with clear control legend, optional touch assist, and full keyboard/mouse plus mobile touch parity.",
+      "summary": "High-contrast anime color separation, mute toggle, responsive controls, and readable HUD."
+    },
+    {
+      "title": "Structural Integrity",
+      "content": "Live 3D Character Select Stage on a rain-slicked rooftop pedestal overlooking a neon skyline with dynamic hero-colored rim lights, volumetric spotlight cone, drag-to-orbit camera, and dual 3D pedestals (P1 + P2). Two-step arcade flow (WASD/Arrows + Enter/Space + Esc + Mouse) locks P1 and P2 with 0.9s Ready Flex animations, 4-deg Dutch-tilt camera punch-ins, skewed parallelogram roster tiles + Random tile + bulk Upload Portraits, transparent glass dossier panels (POWER/SPEED/RANGE/AURA bars + move keycaps), dark-synth groove, and a 2.2s high-voltage VS splash transitioning directly into the Hero Intro Cutscene.",
+      "summary": "Live 3D Character Select showcase stage with 2-step P1/P2 lock-in flexes, skewed arcade roster, 2.2s VS face-off splash, and seamless pause/restart flow."
+    },
+    {
+      "title": "Combat Polish & Signature Systems",
+      "content": "Global Engine: Q Ultimates, X Finishers, and 4th-hit Uppercuts trigger 70-110ms B&W/inverted impact frames + 55ms hit-stop. A 6-PointLight pool illuminates wet puddles, skyscrapers, and rain; shockwaves physically part rain outward, rattle streetlamps, and pair with additive white-core 3D limb motion ribbons, 3-layer shockwaves, and bottom HUD slot cast pops + pulsing gold Q shimmer. Hero Polish: Titan-Zero (hollow white-outline ghost sidestep + chime, cape-snap punches, vertical Uppercut dust column, 14 white-red Flurry fists rattling cars, boot wind rings on R); Solaris (golden Phase Chain silhouette, golden-white Comet Surge cone, 14 orbiting pebbles on Q charge, dual beam PointLights on R); Kaze (leaf-ribbon decoy log, dual cyan-orange LMB arcs, neon-orange ribbon decoys, 4-blade overhead cyan vortex, orange R footsteps); Vector (concentric Elastic Rebound ripple, 12 Piston Volley fists, shoulder steam on Q, R bounce ripples); Aether-Six (hip-tucked LMB strikes, black-purple Q chest arcs, 3u frozen raindrop bubble on R); Kensai (triple emerald/red Q flames, swirling green boot mist on R). Villain Polish: KAIRO scrapes asphalt sparks; RYUJIN dissolves in red fog on dashes; TITAN-X cracks asphalt on lock-on, vents shoulder steam, and carves purple sweeping trenches; VEXUS trails dark galaxy orbs, flaming meteors, and rotating double-ring violet rune telegraphs.",
+      "summary": "70-110ms dynamic impact frames, 6-PointLight attack pool, rain-parting shockwaves, additive 3D motion ribbons, HUD cast pops, and upgraded hero & villain VFX."
+    },
+    {
+      "title": "Dramatic KO Cinematic Finishers",
+      "content": "1. Collapsing Skyscrapers: Every skyscraper has 100 Structural HP; villain wall-smashes and heavy Q/Finisher impacts carve cracks and shatter glass until 0 HP triggers a 2.5s collapse (shake, sideways tilt, sink, billowing dust, tumbling debris, and low-frequency rumble) permanently replacing the tower with a climbable 3D rubble mound and twisted steel beams. 2. Persistent Fire, Smoke & Embers: An object-pooled FireManager (20 persistent clusters + 4 flickering warm-orange PointLights) spawns animated layered flames, rising dark smoke, and floating embers on collapsed buildings, wrecked cars, exploding tankers, and fiery craters. 3. Defeat Rewind & Slow-Mo Replay: A 30 Hz ReplayBuffer records the last 4.5s; at 0 HP it plays a 0.5s DEFEATED freeze-frame, a 1.2s 3.5x backward VHS rewind with scanlines and tape-rewind zip audio, and a 3.0s 0.35x forward slow-mo replay from a rotating low-angle camera ([SPACE] Skip) before Game Over. 4. 3 Dramatic Finishers per Hero ([X] Random/Cycle or [1/2/3] Choose below 15% Boss HP): Titan-Zero (Apex Straight Punch collapsing towers behind the boss, Tectonic Road Flip, Omni-Directional Blitz), Solaris (Solar Hyperbeam, Golden Wyrm Fist, Giant Sky Star Orb), Kaze (Clone Juggle & Mega Vortex, Blazing Tail Beam, Grand Decoy Barrage), Vector (Giant Sky Fist, Flame Meteor Gatling smashing through buildings, White Storm Lightning Stamp), Aether-Six (Starfield Sanctum, Dual Prism Convergence, Zero-Point Collapse), and Kensai (Nine-Blade Phantom, Emerald Tornado Slash, Tri-Blade Cross Cleave). 5. Movie-Grade Cinematic Camera ([C]): Spring-damped follow motion, 60-to-75 sprint FOV, 3-5 deg Dutch-angle tilt on dashes/air combos, upward event framing when skyscrapers collapse, and snappy 0.5s combat whip-pans.",
+      "summary": "3 unique cinematic finishers per hero ([X] random/cycle or [1/2/3] choose), collapsing skyscrapers, persistent fire/smoke clusters, 3-step Defeat Rewind & Slow-Mo Replay, and movie-grade cinematic camera."
+    },
+    {
+      "title": "2-Hero Partner & Tag-Team System",
+      "content": "On the Hero Select screen, players pick Slot 1 (Main Hero) and Slot 2 (Partner Hero from the 6-hero roster) plus toggle Ally Mode between 'ALWAYS ACTIVE' (default) and 'SUMMON WITH [G]' (sky-drop entry for 25s on cooldown). The Partner Hero deploys with their full articulated 3D model, live facial expressions, 3-phase attack animations, and a compact Partner Health Bar below the Player HUD. In combat, the Ally AI stays within 25 units while exploring, flanks the boss from the opposite side, runs animated 4-hit LMB combos, fires their signature E special every 6 seconds, dodges telegraphed boss AoEs, and dashes in with a knockback rescue taunt whenever the player drops below 30% HP. If reduced to 0 HP, the Partner kneels stunned for 10s (walking near speeds up recovery 3.5x, or auto-recovers at 50% HP). Pressing B performs an instant Hot-Swap with a 0.2s slow-motion tag flash while AI takes over the other hero. Pressing H at 100% Energy triggers a Dual Tag-Team Ultimate: both heroes teleport side-by-side facing the boss for a wide two-shot with a dual-portrait 'TAG-TEAM ULTIMATE!' split-banner, unleashing both Q Ultimates simultaneously for 1.8x combined damage and heavy persistent road craters.",
+      "summary": "Slot 1 Main Hero + Slot 2 Ally AI Partner fighting side-by-side with Always Active or Summon [G] mode, Hot-Swap [B], and Dual Tag-Team Ultimate [H]."
+    },
+    {
+      "title": "Nameplates, Multi-Villain Waves, Emergency Backup & Dynamic Camera",
+      "content": "Billboarding 3D CanvasTexture nameplates hover over Heroes, Ally, and Villains showing Name, LVL badge, ARMOR state, and mini HP bar. Casting E/RMB/Q triggers a 1.2s left-side Attack Callout. Escalating Multi-Villain Squad Waves scale HP/DMG/Speed/CD with Flanking AI and golden Super-Armor windups (Waves 1-6 + Endless). From Wave 3 onward, dropping below 30% HP opens Emergency Backup in 0.1x slow-mo for a sky-drop reinforcement. Key C toggles Dynamic Battle Camera (60-74 FOV sprint widening, Dutch rolls, side-angle swings, 3-cut Q sequences, and multi-villain pullback).",
+      "summary": "Hero/villain titles, 3D billboarding nameplates, attack callouts, 6+ Multi-Villain Squad waves, Wave 3+ Emergency Backup, and Key C Dynamic Camera."
+    },
+    {
+      "title": "Movie Hero Intro & Realism Overhaul",
+      "content": "1. 6.0s 4-Shot Tag-Team Duo Intro ([SPACE] Skip): Hides HUD, slides 12% letterbox bars, dims ambient 35%, and binds TWO pooled aura-matched rim PointLights behind P1 & P2. Shot 1 (0-1.7s): P1 signature origin arrival at x=-1.6. Shot 2 (1.7-3.3s): Smooth whip-pan right as P2 arrives dynamically at x=+1.6 via their own landing/warp beat. Shot 3 (3.3-5.0s): Wide front-quarter orbital push-in (FOV 46) framing both heroes side-by-side triggering simultaneous signature focus beats + lower-left dual title card ([P1] x [P2] / TAG-TEAM VANGUARD). Shot 4 (5.0-6.0s): Both heroes stay grounded in their exact combat-ready positions (in Always Active mode; P2 only leaps to standby in Summon mode) with zero pop-out or re-jump as letterbox bars retract and the camera glides smoothly behind P1 into Wave 1. 2. Pooled Elemental VFX Overhaul (60 FPS): Pre-cached procedural flame/cloud/spark/shockwave/Mach-cone/lens-flare/beam-noise textures, jagged 3-layer LightningBoltPool, UV-scrolling VolumetricBeamPool, ground-coupling puddle spray, and dynamic 3-PointLight bounce.",
+      "summary": "6.0s 4-shot Tag-Team Duo Hero Intro cutscene with seamless on-field handoff, dual aura rim lights, dual title card, and pooled volumetric elemental VFX."
+    },
+    {
+      "title": "Hero Models, Weather, Zero-Repair Devastation & Royal Entrances",
+      "content": "1. True Structural Buildings: All 5 city building styles feature protruding corner columns, horizontal floor cornice ledges, recessed reflective curtain-wall glass, ground-floor lobby canopies, raised rooftop parapets, and hollow interior skeletons (steel I-beam girders, concrete support pillars, floor slabs, glowing interior office ceiling lights) revealed whenever a floor tier shatters. 2. Walkable & Re-Breakable Debris (DebrisPhysicsManager): Up to 45 large solid 3D wall slabs, tilted floor chunks & steel girders settle permanently on the streets with top-surface AABB platform support so heroes and villains can jump onto, stand on, and fight atop fallen ruins. Each slab has 45 HP: strikes flash crack highlights and at 0 HP shatter it into 7-10 smaller tumbling concrete fragments + grey dust + rock-crack SFX, cleanly removing its platform hitbox. 3. Straight-Through Building Breach Physics: High-velocity knockbacks drive fighters straight through impacted building tiers (Entry Breach -> Hollow Interior Crash -> Exit Blowout spraying solid slabs onto the next street). 4. Close-Range Player-Impact Camera & Upgraded 2-Cut Villain Signature Moves (0.75s crimson telegraph, 10% letterbox, 30% ambient dim, 3.8-5.5u close tracking, 6-deg roll, FOV 74, 0.35x wall-shatter slow-mo): KAIRO 'RIOT WALL-BREAKER' (visor close-up asphalt drag -> straight through glass lobby & pillars), RYUJIN 'CRIMSON TOWER CLEAVE' (red fog point-blank slash -> diagonal breach through two upper glass floors), TITAN-X 'SKY-GRAB METEOR THROW' (close-up fist grip 50u skyward -> vertical plunge through skyscraper roof & 3 floors), VEXUS 'VOID GRAVITY PINBALL' (30u purple ring lift -> sideways breach through steel-and-glass core -> far-side warp spike into deep violet 3D road pit).",
+      "summary": "Multi-layered structural buildings with hollow skeletons, walkable & re-breakable 3D debris slabs, straight-through building breach physics, close-range impact camera, and 2-cut Villain Signature Moves."
+    },
+    {
+      "title": "Villain 3D AI & Anti-Air",
+      "content": "All four Boss Rush villains feature bespoke R15 rigs, strict 3D altitude/LOS validation, whiff recoveries, and 3-shot Royal Entries. KAIRO executes Plasma Baton Flurry, Seismic Baton Slam, Anti-Air Baton Boomerang, and Riot Wall-Breaker (2.0s). RYUJIN executes Flash Katana Rush, mist-dash flanking, 3D Crimson Crescent Fan (Wave 3+ Triple-Fan), and Crimson Tower Cleave (2.0s). TITAN-X features pitch-tracking recoiling twin shoulder cannons, rear thrusters, 3.4s Sky-Knee Crater Entry, Hydraulic Earth Stomp, 1.1s Lock-On Lasers (Wave 3+ 50° Dual Sweeping Beams), and Sky-Grab Meteor Throw (2.3s). VEXUS features a regal levitating R15 rig with rotating crown halo, floating shoulder plates, spinning wrist rings, 4-segment upward-billowing galaxy cape, Void Blink reposition, 3.4s Dark Galaxy Sky Portal Entry, Void Barrage Orbs, 3-rift Cosmic Meteor Volley, height-adaptive 0.65s Storm Lightning (Wave 3+ 5 sprint-tracking rings) or Aerial Storm Spheres, and Void Gravity Pinball (0.85s 5.5->3.8u capture ring, 0.9s recovery, 2.2s lift + skyscraper core breach & far-side palm spike).",
+      "summary": "3D altitude/LOS-validated boss AI, anti-air attacks, whiff recoveries, and bespoke Royal Entries for KAIRO, RYUJIN, TITAN-X, and VEXUS."
+    },
+    {
+      "title": "60 FPS Performance & Graphics Quality",
+      "content": "DPR capped at 1.25 (HIGH) or 1.0 (MEDIUM/FAST); DirectionalLight shadow map 1024 (HIGH), 512 (MEDIUM), or off with contact-shadow discs (FAST) on a tight +/-75u player-following frustum with 90u building shadow/collision culling. Half-res Bloom (multisampling=0, resolutionScale=0.5) on HIGH/MEDIUM; direct render on FAST. Fixed pool of 3 reusable PointLights, shared AssetCache geometries/materials, GPU-instanced rings/particles/debris, sleeping physics, 30-slab cap demoting oldest distant slabs to static rubble, 75ms throttled HUD sync, 15 Hz smoothly interpolated ReplayBuffer, live DOM-ref FPS counter, [O] Graphics: HIGH/MEDIUM/FAST toggle, and full resource disposal.",
+      "summary": "Half-res Bloom, 3-PointLight pool, shared AssetCache, 30-slab sleeping physics, 15 Hz interpolated replay, and HIGH/MEDIUM/FAST graphics toggle."
+    }
+  ]
+}
