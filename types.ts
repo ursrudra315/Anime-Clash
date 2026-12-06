@@ -53,12 +53,15 @@ export type GraphicsQuality = 'high' | 'medium' | 'fast';
 
 export type DefeatReplayPhase = 'none' | 'freeze' | 'rewind' | 'replay';
 
-/** 4 Unique Boss Rush Villain Waves. */
+/** 7 Unique Boss Rush Villain Archetypes across 10 Campaign Waves + Endless. */
 export type BossKind =
   | 'cyberBruiser'
   | 'cyberSamurai'
   | 'titanMech'
-  | 'voidOverlord';
+  | 'voidOverlord'
+  | 'stormPhantom'
+  | 'magmaBerserker'
+  | 'frostSovereign';
 
 export type WaveUpgradeId = 'damage' | 'mobility' | 'recovery';
 
@@ -271,4 +274,10 @@ export interface HudTelemetry {
   dodgeFlash: number;
   speedLines: number;
   bannerText: string;
+  // 3D Victory Pose Sequence Telemetry
+  victoryPoseActive: boolean;
+  victoryPoseElapsed: number;
+  victoryPoseHeroId: HeroId;
+  victoryPoseWave: number;
+  victoryPoseFinal: boolean;
 }

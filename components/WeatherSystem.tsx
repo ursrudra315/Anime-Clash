@@ -3,10 +3,11 @@ import React, {MutableRefObject, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import type {GraphicsQuality, WeatherMode} from '../types';
 import {gameAudio} from '../utils';
+import {detectSoftwareWebGL, resolveGraphicsBudget} from '../utils/perf';
 
-const RAIN_COUNT = 900; // Quality caps: HIGH = 900, MEDIUM = 500, FAST = 300
-const RIPPLE_COUNT = 44;
-const PUDDLE_COUNT = 26;
+const RAIN_COUNT = 900; // Capped dynamically via resolveGraphicsBudget()
+const RIPPLE_COUNT = 12;
+const PUDDLE_COUNT = 8;
 
 const _wDummy = new THREE.Object3D();
 
@@ -54,7 +55,9 @@ export const WeatherSystem = React.memo(function WeatherSystem({
   const rainLinesRef = useRef<any>(null);
   const rainMatRef = useRef<any>(null);
   const rippleMeshRef = useRef<THREE.InstancedMesh>(null);
+  const puddleMeshRef = useRef<THREE.InstancedMesh>(null);
   const skyBoltRef = useRef<any>(null);
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
 
   // Pre-allocate 1,200 raindrop cylinder offsets & velocities
   const rainData = useMemo(() => {
@@ -93,22 +96,37 @@ export const WeatherSystem = React.memo(function WeatherSystem({
     boltGeom.geom.dispose();
   }, [boltGeom.geom, rainData.geom]);
 
-  // Fixed glossy dark rain puddles distributed across downtown avenues & central intersection
+  // Sparse glossy rain puddles tucked cleanly along downtown avenue shoulders (no cluttered center spots!)
   const puddles = useMemo(() => {
     const arr: Array<{x: number; z: number; rx: number; rz: number; rot: number}> = [];
     for (let i = 0; i < PUDDLE_COUNT; i++) {
-      const ang = (i / PUDDLE_COUNT) * Math.PI * 2 + (i % 3) * 0.22;
-      const dist = 7 + ((i * 23.7) % 86);
+      const ang = (i / PUDDLE_COUNT) * Math.PI * 2 + 0.35;
+      const dist = 26 + ((i * 19.3) % 62);
       arr.push({
         x: Math.cos(ang) * dist,
         z: Math.sin(ang) * dist,
-        rx: 2.6 + (i % 5) * 1.1,
-        rz: 1.9 + ((i + 2) % 4) * 0.95,
-        rot: i * 0.77,
+        rx: 3.4 + (i % 3) * 1.1,
+        rz: 1.8 + ((i + 1) % 3) * 0.7,
+        rot: i * 0.92,
       });
     }
     return arr;
   }, []);
+
+  // Populate all 26 glossy puddles in a single InstancedMesh draw call
+  useEffect(() => {
+    const pm = puddleMeshRef.current;
+    if (!pm) return;
+    puddles.forEach((pd, i) => {
+      const yP = pd.x * pd.x + pd.z * pd.z <= 39 * 39 ? 0.132 : 0.022;
+      _wDummy.position.set(pd.x, yP, pd.z);
+      _wDummy.rotation.set(-Math.PI / 2, 0, pd.rot);
+      _wDummy.scale.set(pd.rx, pd.rz, 1);
+      _wDummy.updateMatrix();
+      pm.setMatrixAt(i, _wDummy.matrix);
+    });
+    pm.instanceMatrix.needsUpdate = true;
+  }, [puddles]);
 
   const ripplesRef = useRef<RippleSlot[]>(
     Array.from({length: RIPPLE_COUNT}, () => ({
@@ -146,8 +164,10 @@ export const WeatherSystem = React.memo(function WeatherSystem({
         rainLinesRef.current.visible = false;
       } else {
         rainLinesRef.current.visible = true;
-        const maxQualityRain =
-          graphicsQuality === 'high' ? 900 : graphicsQuality === 'medium' ? 500 : 300;
+        const maxQualityRain = Math.min(
+          RAIN_COUNT,
+          resolveGraphicsBudget(graphicsQuality, isSoftwareGl).rainCap,
+        );
         const activeCount = isStorm
           ? maxQualityRain
           : Math.round(maxQualityRain * 0.65);
@@ -225,25 +245,22 @@ export const WeatherSystem = React.memo(function WeatherSystem({
       }
     }
 
-    // 2. Tiny Expanding White Raindrop Ripple Rings on Wet Asphalt Around Player Feet
+    // 2. Subtle Sparse Raindrop Ripple Rings on Wet Asphalt
     const ripMesh = rippleMeshRef.current;
     if (ripMesh) {
-      if (!isClear) {
-        const spawns = isStorm ? 4 : 2;
+      if (!isClear && Math.random() < (isStorm ? 0.55 : 0.28)) {
         const px = refX;
         const pz = refZ;
-        for (let s = 0; s < spawns; s++) {
-          const slot = ripplesRef.current[rippleCursorRef.current];
-          rippleCursorRef.current = (rippleCursorRef.current + 1) % RIPPLE_COUNT;
-          const ang = Math.random() * Math.PI * 2;
-          const rad = 0.8 + Math.random() * 14.5;
-          slot.active = true;
-          slot.x = px + Math.cos(ang) * rad;
-          slot.z = pz + Math.sin(ang) * rad;
-          slot.maxLife = 0.34 + Math.random() * 0.22;
-          slot.life = slot.maxLife;
-          slot.maxRadius = 0.28 + Math.random() * 0.26;
-        }
+        const slot = ripplesRef.current[rippleCursorRef.current];
+        rippleCursorRef.current = (rippleCursorRef.current + 1) % RIPPLE_COUNT;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 2.4 + Math.random() * 14.5;
+        slot.active = true;
+        slot.x = px + Math.cos(ang) * rad;
+        slot.z = pz + Math.sin(ang) * rad;
+        slot.maxLife = 0.28 + Math.random() * 0.16;
+        slot.life = slot.maxLife;
+        slot.maxRadius = 0.14 + Math.random() * 0.12;
       }
       let ripDirty = false;
       for (let i = 0; i < RIPPLE_COUNT; i++) {
@@ -354,39 +371,33 @@ export const WeatherSystem = React.memo(function WeatherSystem({
         frustumCulled={false}>
         <ringGeometry args={[0.72, 1.0, 14]} />
         <meshBasicMaterial
-          color="#e0f2fe"
+          color="#bae6fd"
           transparent
-          opacity={0.52}
+          opacity={0.22}
           side={THREE.DoubleSide}
           depthWrite={false}
           toneMapped={false}
         />
       </instancedMesh>
 
-      {/* Subtle Dark Glossy Rain Puddles Reflecting Neon, Streetlights & Glowing Attacks */}
-      {weatherMode !== 'clear' &&
-        puddles.map((pd, i) => {
-          const yP = pd.x * pd.x + pd.z * pd.z <= 39 * 39 ? 0.132 : 0.022;
-          return (
-            <mesh
-              key={`puddle-${i}`}
-              position={[pd.x, yP, pd.z]}
-              rotation={[-Math.PI / 2, 0, pd.rot]}
-              scale={[pd.rx, pd.rz, 1]}
-              castShadow={false}
-              receiveShadow={false}>
-              <circleGeometry args={[1, 16]} />
-              <meshStandardMaterial
-                color="#090e18"
-                roughness={0.08}
-                metalness={0.35}
-                transparent
-                opacity={0.58}
-                depthWrite={false}
-              />
-            </mesh>
-          );
-        })}
+      {/* Sparse Instanced Glossy Rain Puddles along avenue shoulders (1 draw call) */}
+      <instancedMesh
+        ref={puddleMeshRef}
+        args={[undefined, undefined, puddles.length]}
+        visible={weatherMode !== 'clear'}
+        castShadow={false}
+        receiveShadow={false}
+        frustumCulled={false}>
+        <circleGeometry args={[1, 14]} />
+        <meshStandardMaterial
+          color="#0a101c"
+          roughness={0.08}
+          metalness={0.42}
+          transparent
+          opacity={0.26}
+          depthWrite={false}
+        />
+      </instancedMesh>
 
       {/* Jagged Storm Cloud Sky Lightning Bolt */}
       <line

@@ -1400,18 +1400,28 @@ class GameAudio {
     this.noiseBurst(b, b.now, { dur: 0.35, gain: 0.18, from: 2600, to: 220 });
   }
 
-  /** Massive 2.5s Skyscraper Structural Collapse: deep seismic concrete rumble + groaning steel + shattering glass! */
+  /** Massive Skyscraper Structural Buckling & Shear Groan: twisting steel + seismic quake + glass cascades! */
   playBuildingCollapseRumble() {
     const b = this.begin();
     if (!b) return;
-    // Deep low-frequency earthquake crumbling rumble
-    this.blip(b, b.now, { type: 'sine', freq: 58, freqTo: 22, dur: 2.1, gain: 0.34 });
-    this.blip(b, b.now + 0.12, { type: 'sawtooth', freq: 86, freqTo: 30, dur: 1.75, gain: 0.16 });
-    this.noiseBurst(b, b.now, { dur: 1.9, gain: 0.28, from: 620, to: 52 });
-    // Staggered falling concrete floors & glass shatter cascades
-    this.noiseBurst(b, b.now + 0.25, { dur: 0.42, gain: 0.18, from: 3800, to: 900 });
-    this.noiseBurst(b, b.now + 0.72, { dur: 0.55, gain: 0.22, from: 1100, to: 110 });
-    this.noiseBurst(b, b.now + 1.35, { dur: 0.62, gain: 0.24, from: 760, to: 65 });
+    // Deep low-frequency earthquake crumbling rumble + metallic beam groan
+    this.blip(b, b.now, { type: 'sine', freq: 58, freqTo: 20, dur: 2.3, gain: 0.34 });
+    this.blip(b, b.now + 0.08, { type: 'sawtooth', freq: 112, freqTo: 42, dur: 1.45, gain: 0.14 });
+    this.blip(b, b.now + 0.38, { type: 'triangle', freq: 190, freqTo: 64, dur: 0.85, gain: 0.12 });
+    this.noiseBurst(b, b.now, { dur: 2.0, gain: 0.26, from: 680, to: 52 });
+    // Staggered glass curtain shatter & snapping concrete girders
+    this.noiseBurst(b, b.now + 0.22, { dur: 0.45, gain: 0.19, from: 4200, to: 950 });
+    this.noiseBurst(b, b.now + 0.95, { dur: 0.58, gain: 0.24, from: 1350, to: 110 });
+  }
+
+  /** Colossal Skyscraper Ground-Slam Impact: sub-bass shockwave boom + sweeping pyroclastic dust roar! */
+  playBuildingGroundSlam() {
+    const b = this.begin();
+    if (!b) return;
+    this.blip(b, b.now, { type: 'sine', freq: 92, freqTo: 18, dur: 1.35, gain: 0.42 });
+    this.blip(b, b.now + 0.04, { type: 'sawtooth', freq: 68, freqTo: 22, dur: 0.92, gain: 0.2 });
+    this.noiseBurst(b, b.now, { dur: 1.25, gain: 0.34, from: 1600, to: 48 });
+    this.noiseBurst(b, b.now + 0.18, { dur: 0.95, gain: 0.24, from: 420, to: 62 });
   }
 
   /** Synthesized VHS tape-rewind zip & high-speed pitch whir for Defeat Rewind clip! */

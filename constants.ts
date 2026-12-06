@@ -215,38 +215,38 @@ export function getConfig<K extends ConfigKey>(
 
 export const PRESETS = {};
 
-/** 6 Original Clean-Room Superheroes. */
+/** 6 Iconic Anime Battle Heroes. */
 export const HERO_LIST: readonly HeroDef[] = [
   {
     id: 'titan',
     keyNum: '1',
-    name: 'VALKOR',
-    codename: 'The Caped Striker',
-    tagline: 'Charged super-leaps & city-shaking shockwave fists.',
-    accentColor: '#fbbf24',
-    secondaryColor: '#2563eb',
-    stats: {power: 98, speed: 88, vitality: 95},
+    name: 'SAITAMA',
+    codename: 'Caped Baldy',
+    tagline: 'Charged super-leaps & city-shaking serious shockwave fists.',
+    accentColor: '#facc15',
+    secondaryColor: '#dc2626',
+    stats: {power: 99, speed: 92, vitality: 98},
     traversalSummary: 'Fast Sprint + Hold Space for Charged Super-Leap',
     primary: {
-      name: 'Shockwave Combo',
+      name: 'Normal Punches',
       keyLabel: 'LMB',
       cooldown: 0.34,
       summary: '4-hit animated punch combo with white shockwave rings.',
     },
     skill: {
-      name: 'Flurry Barrage',
+      name: 'Consecutive Punches',
       keyLabel: 'E',
       cooldown: 3.4,
       summary: 'Rapid arm oscillation + flickering afterimage fists.',
     },
     ultimate: {
-      name: 'Apex Shatter',
+      name: 'Serious Punch',
       keyLabel: 'Q',
       cooldown: 0,
-      summary: 'Crouch windup -> lunging punch, hit-stop & massive golden cone.',
+      summary: 'Shadowed windup -> lunging punch, hit-stop & massive golden cone.',
     },
     special: {
-      name: 'Vanish Dash',
+      name: 'Serious Sidestep',
       keyLabel: 'Shift',
       cooldown: 1.4,
       summary: 'Invulnerable dash-dodge leaving glowing afterimage.',
@@ -255,33 +255,33 @@ export const HERO_LIST: readonly HeroDef[] = [
   {
     id: 'solaris',
     keyNum: '2',
-    name: 'HELION',
-    codename: 'Starborn Warrior',
-    tagline: '3D supersonic flight, phase blinks & orbital energy beams.',
-    accentColor: '#34d399',
-    secondaryColor: '#a855f7',
-    stats: {power: 94, speed: 95, vitality: 86},
-    traversalSummary: 'Double-Tap Space 3D Flight + RMB Phase Blink',
+    name: 'GOKU',
+    codename: 'Saiyan Warrior',
+    tagline: 'Supersonic 3D flight, Instant Transmission & Kamehameha waves.',
+    accentColor: '#f97316',
+    secondaryColor: '#2563eb',
+    stats: {power: 96, speed: 96, vitality: 90},
+    traversalSummary: 'Double-Tap Space 3D Flight + RMB Instant Transmission',
     primary: {
-      name: 'Plasma Bolts',
+      name: 'Ki Blasts',
       keyLabel: 'LMB',
       cooldown: 0.2,
       summary: 'Alternating open-palm high-velocity energy blasts.',
     },
     skill: {
-      name: 'Comet Surge',
+      name: 'Meteor Rush',
       keyLabel: 'E',
       cooldown: 3.2,
-      summary: 'Leans horizontally forward wrapped in a glowing energy cone.',
+      summary: 'Leans horizontally forward wrapped in a glowing golden ki cone.',
     },
     ultimate: {
-      name: 'Starlight Cannon',
+      name: 'Kamehameha',
       keyLabel: 'Q',
       cooldown: 0,
-      summary: 'Hip-cupped cyan orb charge -> snaps forward firing thick beam.',
+      summary: 'Hip-cupped blue ki orb charge -> snaps forward firing thick beam.',
     },
     special: {
-      name: 'Phase Blink',
+      name: 'Instant Transmission',
       keyLabel: 'RMB',
       cooldown: 1.5,
       summary: 'Instant short-range teleport dash along aim vector.',
@@ -290,33 +290,33 @@ export const HERO_LIST: readonly HeroDef[] = [
   {
     id: 'kaze',
     keyNum: '3',
-    name: 'TORREN',
-    codename: 'Tempest Runner',
-    tagline: 'High double-jumps, holo-decoy squads & cyclone orbs.',
-    accentColor: '#22d3ee',
-    secondaryColor: '#0f766e',
-    stats: {power: 88, speed: 96, vitality: 84},
-    traversalSummary: 'Fast Runner Sprint + High Double-Jump',
+    name: 'NARUTO',
+    codename: 'Seventh Shinobi',
+    tagline: 'Shadow Clone squads, high double-jumps & spiraling Rasengans.',
+    accentColor: '#fb923c',
+    secondaryColor: '#22d3ee',
+    stats: {power: 91, speed: 96, vitality: 88},
+    traversalSummary: 'Fast Shinobi Sprint + High Double-Jump',
     primary: {
-      name: 'Shard Fan Combo',
+      name: 'Shinobi Combo',
       keyLabel: 'LMB',
       cooldown: 0.26,
-      summary: '4-hit martial arts & glowing plasma shard fan combo.',
+      summary: '4-hit martial arts & glowing chakra kunai fan combo.',
     },
     skill: {
-      name: 'Holo-Decoys',
+      name: 'Shadow Clones',
       keyLabel: 'E',
       cooldown: 4.8,
-      summary: 'Crossed-arm seal -> smoke burst spawning 3 blocky AI decoys.',
+      summary: 'Crossed-arm seal -> smoke burst spawning 3 AI shadow clones.',
     },
     ultimate: {
-      name: 'Tempest Vortex',
+      name: 'Rasenshuriken',
       keyLabel: 'Q',
       cooldown: 0,
-      summary: 'Raises spinning cyan vortex overhead -> overhand blast throw.',
+      summary: 'Raises spinning cyan wind vortex overhead -> overhand blast throw.',
     },
     special: {
-      name: 'Vanish Dash',
+      name: 'Body Flicker',
       keyLabel: 'Shift',
       cooldown: 1.3,
       summary: 'High-speed invulnerable dash leaving cyan afterimage.',
@@ -325,33 +325,33 @@ export const HERO_LIST: readonly HeroDef[] = [
   {
     id: 'vector',
     keyNum: '4',
-    name: 'KINETO',
-    codename: 'Coil Captain',
-    tagline: 'Elastic grapple zips, 6x stretch punches & fiery mega-slams.',
-    accentColor: '#fb7185',
-    secondaryColor: '#facc15',
-    stats: {power: 92, speed: 90, vitality: 92},
-    traversalSummary: 'RMB Elastic Coil Grapple Zip toward buildings or Boss',
+    name: 'LUFFY',
+    codename: 'Straw Hat Captain',
+    tagline: 'Rubber rocket zips, 6x stretch punches & fiery Gear slams.',
+    accentColor: '#ef4444',
+    secondaryColor: '#eab308',
+    stats: {power: 94, speed: 92, vitality: 94},
+    traversalSummary: 'RMB Rubber Rocket Zip toward buildings or Boss',
     primary: {
-      name: 'Recoil Strike',
+      name: 'Gum-Gum Pistol',
       keyLabel: 'LMB',
       cooldown: 0.36,
       summary: 'Right forearm pulls back then shoots 6x forward elastically.',
     },
     skill: {
-      name: 'Piston Volley',
+      name: 'Gum-Gum Gatling',
       keyLabel: 'E',
       cooldown: 3.6,
       summary: 'Rapid barrage of stretched glowing fist meshes in a cone.',
     },
     ultimate: {
-      name: 'Giant Magma Slam',
+      name: 'Red Roc Slam',
       keyLabel: 'Q',
       cooldown: 0,
       summary: 'Leaps up, scales right fist 4x in flames & slams crater wave.',
     },
     special: {
-      name: 'Coil Grapple',
+      name: 'Rubber Rocket',
       keyLabel: 'RMB',
       cooldown: 0.9,
       summary: 'Zips straight toward skyscrapers or the active boss.',
@@ -360,68 +360,68 @@ export const HERO_LIST: readonly HeroDef[] = [
   {
     id: 'aether',
     keyNum: '5',
-    name: 'SOLVEX',
-    codename: 'The Sovereign Prism',
-    tagline: 'Stasis barriers, gravity vortices & violet convergence spheres.',
-    accentColor: '#c084fc',
+    name: 'GOJO',
+    codename: 'Limitless Sorcerer',
+    tagline: 'Infinity barriers, Lapse Blue vortices & Hollow Purple spheres.',
+    accentColor: '#a855f7',
     secondaryColor: '#38bdf8',
-    stats: {power: 96, speed: 94, vitality: 90},
-    traversalSummary: 'Zero-Point Barrier (F/Shift pauses orbs) + Azure Pull',
+    stats: {power: 98, speed: 95, vitality: 92},
+    traversalSummary: 'Infinity Barrier (F/Shift pauses orbs) + Lapse Blue Pull',
     primary: {
-      name: 'Prism Martial Arts',
+      name: 'Limitless Strikes',
       keyLabel: 'LMB',
       cooldown: 0.24,
       summary: 'Fast 4-hit relaxed-stance palm strikes & kicks with cyan arcs.',
     },
     skill: {
-      name: 'Azure Singularity',
+      name: 'Lapse: Blue',
       keyLabel: 'E',
       cooldown: 3.8,
       summary: 'Swirling neon-blue gravity orb pulling boss, cars & rubble up.',
     },
     ultimate: {
-      name: 'Prism Convergence',
+      name: 'Hollow Purple',
       keyLabel: 'Q',
       cooldown: 0,
-      summary: 'Fuses crimson & azure orbs into a 6-unit violet scorch sphere.',
+      summary: 'Fuses Red & Blue orbs into a 6-unit violet annihilation sphere.',
     },
     special: {
-      name: 'Crimson Repulse',
+      name: 'Reversal: Red',
       keyLabel: 'RMB',
       cooldown: 1.4,
-      summary: 'Dense glowing red force orb bursting with massive knockback.',
+      summary: 'Dense glowing crimson force orb bursting with massive knockback.',
     },
   },
   {
     id: 'kensai',
     keyNum: '6',
-    name: 'ZANSEI',
-    codename: 'Tri-Blade Master',
-    tagline: 'Triple glowing katanas, emerald X-dashes & nine-blade phantoms.',
-    accentColor: '#10b981',
+    name: 'ZORO',
+    codename: 'Pirate Hunter',
+    tagline: 'Three-Sword Style katanas, Oni Giri X-dashes & Nine-Sword Asura.',
+    accentColor: '#16a34a',
     secondaryColor: '#a855f7',
-    stats: {power: 96, speed: 93, vitality: 91},
-    traversalSummary: 'Cross-Slash Dash (E) + 3-Blade Gale Waves (RMB)',
+    stats: {power: 97, speed: 93, vitality: 93},
+    traversalSummary: 'Oni Giri Blitz (E) + 1080 Pound Phoenix Waves (RMB)',
     primary: {
-      name: 'Tri-Blade Storm',
+      name: 'Three-Sword Style',
       keyLabel: 'LMB',
       cooldown: 0.24,
       summary: 'Fast 4-hit spinning sword combo with emerald & violet arcs.',
     },
     skill: {
-      name: 'Cross-Slash Dash',
+      name: 'Oni Giri',
       keyLabel: 'E',
       cooldown: 3.4,
       summary: '0.25s green eye glint -> blitz dash leaving delayed emerald X-arc.',
     },
     ultimate: {
-      name: 'Emerald Wyrm Surge',
+      name: 'Dragon Twister',
       keyLabel: 'Q',
       cooldown: 0,
       summary: 'Ignites all 3 blades & unleashes a spiraling emerald scorch wave.',
     },
     special: {
-      name: 'Gale Crescents',
+      name: '1080 Pound Phoenix',
       keyLabel: 'RMB',
       cooldown: 1.5,
       summary: '360-deg spin launching 3 curved neon-green wind-arc waves.',
@@ -441,38 +441,41 @@ export const HERO_MAP: Record<HeroId, HeroDef> = {
 /** 3 Unique Dramatic Finishing Moves per Playable Hero (Key [X] Random/Cycle or [1/2/3] Choose!). */
 export const HERO_FINISHERS: Record<HeroId, readonly [string, string, string]> = {
   titan: [
-    'APEX STRAIGHT STRIKE!',
-    'TECTONIC ROAD FLIP!',
-    'OMNI-DIRECTIONAL BLITZ!',
+    'SERIOUS PUNCH!',
+    'SERIOUS TABLE FLIP!',
+    'OMNI-DIRECTIONAL SERIOUS PUNCH!',
   ],
   solaris: [
-    'SOLAR HYPERBEAM!',
-    'GOLDEN WYRM FIST!',
-    'GIANT SKY STAR ORB!',
+    'SUPER KAMEHAMEHA!',
+    'DRAGON FIST!',
+    'SPIRIT BOMB!',
   ],
   kaze: [
-    'CLONE JUGGLE & MEGA VORTEX!',
-    'BLAZING TAIL BEAM!',
-    'GRAND DECOY BARRAGE!',
+    'CLONE BARRAGE RASENGAN!',
+    'TAILED BEAST BOMB!',
+    'MULTI-SHADOW CLONE ASSAULT!',
   ],
   vector: [
-    'GIANT SKY FIST!',
-    'FLAME METEOR GATLING!',
-    'WHITE STORM LIGHTNING STAMP!',
+    'BAJRANG GUN!',
+    'RED HAWK GATLING!',
+    'GUM-GUM WHITE STAMP!',
   ],
   aether: [
-    'STARFIELD SANCTUM!',
-    'DUAL PRISM CONVERGENCE!',
-    'ZERO-POINT COLLAPSE!',
+    'UNLIMITED VOID!',
+    'HOLLOW PURPLE 200%!',
+    'INFINITY COLLAPSE!',
   ],
   kensai: [
-    'NINE-BLADE PHANTOM!',
-    'EMERALD TORNADO SLASH!',
-    'TRI-BLADE CROSS CLEAVE!',
+    'NINE-SWORD ASURA!',
+    'KING OF HELL TORNADO!',
+    'PURGATORY ONI GIRI!',
   ],
 };
 
-/** 4 Distinct Villain Archetypes with Official Names, Ranks & Accent Colors. */
+/** Total structured campaign levels before Endless Mode begins. */
+export const TOTAL_CAMPAIGN_WAVES = 10;
+
+/** 7 Distinct Villain Archetypes with Official Names, Ranks & Accent Colors. */
 export const BOSS_WAVES: readonly BossWaveDef[] = [
   {
     waveNum: 1,
@@ -494,6 +497,15 @@ export const BOSS_WAVES: readonly BossWaveDef[] = [
   },
   {
     waveNum: 3,
+    kind: 'stormPhantom',
+    name: 'VOLTUS',
+    title: 'Storm Phantom',
+    accentColor: '#06b6d4',
+    baseHp: 740,
+    summary: 'Supersonic lightning-blink striker summoning crackling thunderclap bolts.',
+  },
+  {
+    waveNum: 4,
     kind: 'titanMech',
     name: 'TITAN-X',
     title: 'Heavy Juggernaut',
@@ -502,7 +514,16 @@ export const BOSS_WAVES: readonly BossWaveDef[] = [
     summary: 'Armored tank with Super-Armor stomps & dual sweeping purple beams.',
   },
   {
-    waveNum: 4,
+    waveNum: 5,
+    kind: 'magmaBerserker',
+    name: 'IGNIS',
+    title: 'Magma Berserker',
+    accentColor: '#f97316',
+    baseHp: 980,
+    summary: 'Volcanic titan unleashing molten craters, lava meteor volleys & magma slams.',
+  },
+  {
+    waveNum: 6,
     kind: 'voidOverlord',
     name: 'VEXUS',
     title: 'Cosmic Overlord',
@@ -510,44 +531,81 @@ export const BOSS_WAVES: readonly BossWaveDef[] = [
     baseHp: 1080,
     summary: 'Levitation tyrant summoning 5 sequential sprint-tracking lightning rings.',
   },
+  {
+    waveNum: 7,
+    kind: 'frostSovereign',
+    name: 'KRYOS',
+    title: 'Frost Sovereign',
+    accentColor: '#38bdf8',
+    baseHp: 1180,
+    summary: 'Levitating glacial monarch firing crystalline ice spears & Absolute Zero novas.',
+  },
 ];
 
 export const VILLAIN_DEF_MAP: Record<BossKind, BossWaveDef> = {
   cyberBruiser: BOSS_WAVES[0],
   cyberSamurai: BOSS_WAVES[1],
-  titanMech: BOSS_WAVES[2],
-  voidOverlord: BOSS_WAVES[3],
+  stormPhantom: BOSS_WAVES[2],
+  titanMech: BOSS_WAVES[3],
+  magmaBerserker: BOSS_WAVES[4],
+  voidOverlord: BOSS_WAVES[5],
+  frostSovereign: BOSS_WAVES[6],
 };
 
 /**
- * Escalating Multi-Villain Wave Squads:
+ * Escalating 10-Level Multi-Villain Campaign + Endless 11+:
  * Wave 1: 2x KAIRO
  * Wave 2: 1x RYUJIN + 2x KAIRO
- * Wave 3: 1x TITAN-X + 1x RYUJIN
- * Wave 4: 2x RYUJIN + 1x TITAN-X
- * Wave 5: 1x VEXUS + 2x KAIRO
- * Wave 6 (FINAL GAUNTLET): 1x VEXUS + 1x TITAN-X + 1x RYUJIN
- * Wave 7+ (ENDLESS): Procedurally generated 3-to-4 villain squads forever!
+ * Wave 3: 1x VOLTUS + 2x KAIRO (Storm Phantom debut!)
+ * Wave 4: 1x TITAN-X + 1x RYUJIN
+ * Wave 5: 1x IGNIS + 1x VOLTUS (Fire & Lightning duo!)
+ * Wave 6: 1x VEXUS + 2x KAIRO
+ * Wave 7: 1x KRYOS + 1x RYUJIN + 1x VOLTUS (Frost Sovereign debut!)
+ * Wave 8: 1x IGNIS + 1x TITAN-X + 1x KAIRO (Colossal Siege Crushers!)
+ * Wave 9: 1x KRYOS + 1x IGNIS + 1x VEXUS (Elemental Apocalypse Trio!)
+ * Wave 10 (FINAL GAUNTLET): 1x VEXUS + 1x KRYOS + 1x IGNIS + 1x VOLTUS
+ * Wave 11+ (ENDLESS): Procedurally generated 3-to-4 villain squads across all 7 villains!
  */
 export function getWaveSquad(waveNumber: number): BossKind[] {
   if (waveNumber <= 1) return ['cyberBruiser', 'cyberBruiser'];
   if (waveNumber === 2) return ['cyberSamurai', 'cyberBruiser', 'cyberBruiser'];
-  if (waveNumber === 3) return ['titanMech', 'cyberSamurai'];
-  if (waveNumber === 4) return ['cyberSamurai', 'cyberSamurai', 'titanMech'];
-  if (waveNumber === 5) return ['voidOverlord', 'cyberBruiser', 'cyberBruiser'];
-  if (waveNumber === 6) return ['voidOverlord', 'titanMech', 'cyberSamurai'];
+  if (waveNumber === 3) return ['stormPhantom', 'cyberBruiser', 'cyberBruiser'];
+  if (waveNumber === 4) return ['titanMech', 'cyberSamurai'];
+  if (waveNumber === 5) return ['magmaBerserker', 'stormPhantom'];
+  if (waveNumber === 6) return ['voidOverlord', 'cyberBruiser', 'cyberBruiser'];
+  if (waveNumber === 7) return ['frostSovereign', 'cyberSamurai', 'stormPhantom'];
+  if (waveNumber === 8) return ['magmaBerserker', 'titanMech', 'cyberBruiser'];
+  if (waveNumber === 9) return ['frostSovereign', 'magmaBerserker', 'voidOverlord'];
+  if (waveNumber === 10) return ['voidOverlord', 'frostSovereign', 'magmaBerserker', 'stormPhantom'];
   const pool: BossKind[] = [
     'voidOverlord',
+    'frostSovereign',
+    'magmaBerserker',
     'titanMech',
+    'stormPhantom',
     'cyberSamurai',
     'cyberBruiser',
   ];
   const count = waveNumber % 2 === 1 ? 3 : 4;
   const squad: BossKind[] = [];
   for (let i = 0; i < count; i++) {
-    squad.push(pool[(waveNumber + i * 3) % pool.length]);
+    squad.push(pool[(waveNumber + i * 2) % pool.length]);
   }
   return squad;
+}
+
+export function getWaveLevelTheme(waveNumber: number): string {
+  if (waveNumber <= 1) return 'DOWNTOWN BREACH';
+  if (waveNumber === 2) return 'CRIMSON AMBUSH';
+  if (waveNumber === 3) return 'HIGH-VOLTAGE STORM';
+  if (waveNumber === 4) return 'HEAVY SIEGE';
+  if (waveNumber === 5) return 'MAGMA & THUNDER';
+  if (waveNumber === 6) return 'COSMIC DESCENT';
+  if (waveNumber === 7) return 'ABSOLUTE ZERO';
+  if (waveNumber === 8) return 'COLOSSAL CRUSH';
+  if (waveNumber === 9) return 'ELEMENTAL APOCALYPSE';
+  if (waveNumber === 10) return 'FINAL GAUNTLET';
+  return `ENDLESS OVERDRIVE ${waveNumber - TOTAL_CAMPAIGN_WAVES}`;
 }
 
 export function getWaveSquadTitle(waveNumber: number): string {

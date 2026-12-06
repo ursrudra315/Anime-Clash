@@ -1,7 +1,6 @@
 import {Html} from '@react-three/drei';
 import {Canvas, useFrame, useThree} from '@react-three/fiber';
 import {Bloom, EffectComposer} from '@react-three/postprocessing';
-import {CuboidCollider, Physics} from '@react-three/rapier';
 import type {MutableRefObject} from 'react';
 import React, {
   Component,
@@ -13,6 +12,27 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {FloatingNumberPool} from './utils/FloatingNumberPool';
+import {
+  COLLAPSE_DURATION,
+  computeCollapseEventStep,
+  computeFallImpactPoint,
+} from './utils/buildingCollapse';
+import {
+  computeEpicMoveChoreography,
+  createAnimeSlashShaderMaterial,
+  createShockwaveDomeShaderMaterial,
+  createTaperedCrescentGeometry,
+} from './utils/epicVfx';
+import {detectSoftwareWebGL, resolveGraphicsBudget} from './utils/perf';
+import {
+  canSkipVictoryPose,
+  computeVictoryCameraFrame,
+  isVictoryPoseComplete,
+  VICTORY_POSE_DURATION,
+  VICTORY_POSE_PROFILES,
+} from './utils/victoryPose';
 import {
   BUILDING_STRUCTURES,
   CITY_LAYOUT,
@@ -43,11 +63,13 @@ import {type RainPartImpulse, WeatherSystem} from './components/WeatherSystem';
 import {
   CITY_HALF_EXTENT,
   getConfig,
+  getWaveLevelTheme,
   getWaveSquad,
   getWaveSquadTitle,
   HERO_FINISHERS,
   HERO_MAP,
   THEME,
+  TOTAL_CAMPAIGN_WAVES,
   VILLAIN_DEF_MAP,
 } from './constants';
 import {type InputSnapshot, useInput} from './input';
@@ -70,6 +92,11 @@ import {DebrisPhysicsManager} from './utils/DebrisPhysicsManager';
 import {DestructionManager} from './utils/DestructionManager';
 import {type DuoIntroState, updateDuoIntroCutscene} from './utils/DuoIntroDirector';
 import {FireManager} from './utils/FireManager';
+import {
+  classifyHitImpactTier,
+  computeContactPoint,
+  HitImpactSystem,
+} from './utils/HitImpactSystem';
 import {LightningBoltPool} from './utils/LightningBoltPool';
 import {VolumetricBeamPool} from './utils/VolumetricBeamRig';
 import {gameAudio, type GameState} from './utils/helper';
@@ -534,7 +561,7 @@ const _cAmbDay = new THREE.Color('#e6f2ff');
 const _cAmbSun = new THREE.Color('#d8c8f8');
 const _cAmbNgt = new THREE.Color('#7c6cff');
 
-/** Unobtrusive live FPS monitor updating a DOM ref directly every 250ms (zero React re-renders!). */
+/** Unobtrusive live FPS monitor + studio PBR RoomEnvironment + adaptive graphics budget controller. */
 function FpsAndQualityController({
   graphicsQuality,
   fpsDomRef,
@@ -542,19 +569,63 @@ function FpsAndQualityController({
   graphicsQuality: GraphicsQuality;
   fpsDomRef?: MutableRefObject<HTMLSpanElement | null>;
 }) {
-  const {gl} = useThree();
+  const {gl, scene} = useThree();
   const framesRef = useRef(0);
   const accumRef = useRef(0);
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
+
+  // Build crisp procedural PBR RoomEnvironment on hardware GPUs (skip expensive per-pixel PMREM IBL on software WebGL)
+  useEffect(() => {
+    if (isSoftwareGl) {
+      scene.environment = null;
+      return;
+    }
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(gl);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      if ('environmentIntensity' in scene) {
+        (scene as any).environmentIntensity = 0.45;
+      }
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      // Fallback safely if PMREM is unavailable
+    }
+    return () => {
+      if (envRT) {
+        if (scene.environment === envRT.texture) {
+          scene.environment = null;
+        }
+        envRT.dispose();
+      }
+    };
+  }, [gl, isSoftwareGl, scene]);
+
+  const shadowTickRef = useRef(0);
+  const shadowIntervalRef = useRef(1);
 
   useEffect(() => {
-    const maxDpr = graphicsQuality === 'high' ? 1.25 : 1.0;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const budget = resolveGraphicsBudget(graphicsQuality, isSoftwareGl);
+    const dpr = Math.min(window.devicePixelRatio || 1, budget.maxDpr);
     gl.setPixelRatio(dpr);
-    gl.shadowMap.enabled = graphicsQuality !== 'fast';
+    gl.shadowMap.enabled = budget.shadowsEnabled;
+    shadowIntervalRef.current = budget.shadowFrameInterval;
+    // Throttle shadow-map passes to 30Hz on MEDIUM quality to slash GPU shadow cost in half!
+    gl.shadowMap.autoUpdate = budget.shadowFrameInterval <= 1;
     gl.shadowMap.needsUpdate = true;
-  }, [gl, graphicsQuality]);
+  }, [gl, graphicsQuality, isSoftwareGl]);
 
   useFrame((_, delta) => {
+    if (shadowIntervalRef.current > 1 && gl.shadowMap.enabled) {
+      shadowTickRef.current++;
+      if (shadowTickRef.current >= shadowIntervalRef.current) {
+        shadowTickRef.current = 0;
+        gl.shadowMap.needsUpdate = true;
+      }
+    }
     framesRef.current++;
     accumRef.current += delta;
     if (accumRef.current >= 0.25) {
@@ -593,21 +664,22 @@ function DynamicLighting({
   const ambRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const {camera, scene} = useThree();
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
 
-  // Dynamically resize DirectionalLight shadow map without recreating light (HIGH: 1024, MEDIUM: 512, FAST: OFF!)
+  // Dynamically resize DirectionalLight shadow map without recreating light (GPU HIGH: 1024, MED: 512, FAST/SW: OFF)
   useEffect(() => {
     const sun = lightRef.current;
     if (!sun) return;
-    const enabled = graphicsQuality !== 'fast';
-    sun.castShadow = enabled;
-    const targetSz = graphicsQuality === 'high' ? 1024 : 512;
+    const budget = resolveGraphicsBudget(graphicsQuality, isSoftwareGl);
+    sun.castShadow = budget.shadowsEnabled;
+    const targetSz = budget.shadowMapSize;
     if (sun.shadow.mapSize.x !== targetSz || sun.shadow.mapSize.y !== targetSz) {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
       sun.shadow.mapSize.set(targetSz, targetSz);
       sun.shadow.needsUpdate = true;
     }
-  }, [graphicsQuality]);
+  }, [graphicsQuality, isSoftwareGl]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -701,7 +773,8 @@ function DynamicLighting({
     }
   });
 
-  const shadowRes = graphicsQuality === 'high' ? 1024 : 512;
+  const budget = resolveGraphicsBudget(graphicsQuality, isSoftwareGl);
+  const shadowRes = budget.shadowMapSize;
 
   return (
     <>
@@ -714,7 +787,7 @@ function DynamicLighting({
         ref={lightRef}
         intensity={getConfig('sunIntensity')}
         color={getConfig('sunColor')}
-        castShadow={graphicsQuality !== 'fast'}
+        castShadow={budget.shadowsEnabled}
         shadow-mapSize={[shadowRes, shadowRes]}
         shadow-camera-near={1}
         shadow-camera-far={200}
@@ -807,7 +880,34 @@ const FuelTankerVisual = React.memo(function FuelTankerVisual() {
   );
 });
 
-/** Physics-enabled downtown parked car visual (turns charred & dark when wrecked!). */
+// Shared GPU-pooled car geometries & materials (cuts ~180 parked-car draw calls & buffer allocations!)
+const CAR_SHARED = {
+  bodyGeo: new THREE.BoxGeometry(1.94, 0.56, 4.16),
+  cabinGeo: new THREE.BoxGeometry(1.64, 0.48, 2.02),
+  headlightBarGeo: new THREE.BoxGeometry(1.62, 0.16, 0.08),
+  taillightBarGeo: new THREE.BoxGeometry(1.62, 0.14, 0.08),
+  undercarGeo: new THREE.BoxGeometry(2.04, 0.34, 3.3),
+  cabinMat: new THREE.MeshStandardMaterial({
+    color: '#0f1c2e',
+    roughness: 0.1,
+    metalness: 0.85,
+  }),
+  undercarMat: new THREE.MeshStandardMaterial({
+    color: '#111827',
+    roughness: 0.85,
+    metalness: 0.2,
+  }),
+  headlightMat: new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    toneMapped: false,
+  }),
+  taillightMat: new THREE.MeshBasicMaterial({
+    color: '#ef4444',
+    toneMapped: false,
+  }),
+};
+
+/** Physics-enabled downtown parked car visual (pooled shared geometry/materials — 4x fewer draw calls!). */
 const ParkedCarVisual = React.memo(function ParkedCarVisual({
   color,
   bodyMatRef,
@@ -819,74 +919,41 @@ const ParkedCarVisual = React.memo(function ParkedCarVisual({
 }) {
   return (
     <group>
-      <mesh position={[0, 0.34, 0]}>
-        <boxGeometry args={[1.98, 0.22, 4.24]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.6} metalness={0.4} />
-      </mesh>
-      <mesh position={[0, 0.64, 0]} castShadow receiveShadow>
-        <boxGeometry args={[1.94, 0.52, 4.14]} />
+      <mesh
+        position={[0, 0.32, 0]}
+        geometry={CAR_SHARED.undercarGeo}
+        material={CAR_SHARED.undercarMat}
+      />
+      <mesh
+        position={[0, 0.64, 0]}
+        geometry={CAR_SHARED.bodyGeo}
+        castShadow={false}
+        receiveShadow>
         <meshStandardMaterial
-          ref={bodyMatRef}
+          ref={(m) => {
+            bodyMatRef(m);
+            roofMatRef(m);
+          }}
           color={color}
-          roughness={0.22}
-          metalness={0.55}
+          roughness={0.26}
+          metalness={0.52}
         />
       </mesh>
-      <mesh position={[0, 1.09, 0.18]} castShadow>
-        <boxGeometry args={[1.64, 0.48, 2.02]} />
-        <meshStandardMaterial color="#0f1c2e" roughness={0.08} metalness={0.88} />
-      </mesh>
-      <mesh position={[0, 1.35, 0.2]}>
-        <boxGeometry args={[1.56, 0.08, 1.52]} />
-        <meshStandardMaterial
-          ref={roofMatRef}
-          color={color}
-          roughness={0.22}
-          metalness={0.55}
-        />
-      </mesh>
-      {/* Glowing Headlights */}
-      <mesh position={[-0.68, 0.62, -2.08]}>
-        <boxGeometry args={[0.38, 0.16, 0.05]} />
-        <meshStandardMaterial
-          color="#fffbeb"
-          emissive="#fef08a"
-          emissiveIntensity={2.4}
-          toneMapped={false}
-        />
-      </mesh>
-      <mesh position={[0.68, 0.62, -2.08]}>
-        <boxGeometry args={[0.38, 0.16, 0.05]} />
-        <meshStandardMaterial
-          color="#fffbeb"
-          emissive="#fef08a"
-          emissiveIntensity={2.4}
-          toneMapped={false}
-        />
-      </mesh>
-      {/* Taillights */}
-      <mesh position={[-0.62, 0.64, 2.08]}>
-        <boxGeometry args={[0.46, 0.14, 0.05]} />
-        <meshBasicMaterial color="#ef4444" toneMapped={false} />
-      </mesh>
-      <mesh position={[0.62, 0.64, 2.08]}>
-        <boxGeometry args={[0.46, 0.14, 0.05]} />
-        <meshBasicMaterial color="#ef4444" toneMapped={false} />
-      </mesh>
-      {[
-        [-0.95, 0.34, -1.25],
-        [0.95, 0.34, -1.25],
-        [-0.95, 0.34, 1.25],
-        [0.95, 0.34, 1.25],
-      ].map((p, i) => (
-        <mesh
-          key={i}
-          position={[p[0], p[1], p[2]]}
-          rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.34, 0.34, 0.24, 10]} />
-          <meshStandardMaterial color="#111827" roughness={0.9} />
-        </mesh>
-      ))}
+      <mesh
+        position={[0, 1.1, 0.18]}
+        geometry={CAR_SHARED.cabinGeo}
+        material={CAR_SHARED.cabinMat}
+      />
+      <mesh
+        position={[0, 0.62, -2.08]}
+        geometry={CAR_SHARED.headlightBarGeo}
+        material={CAR_SHARED.headlightMat}
+      />
+      <mesh
+        position={[0, 0.64, 2.08]}
+        geometry={CAR_SHARED.taillightBarGeo}
+        material={CAR_SHARED.taillightMat}
+      />
     </group>
   );
 });
@@ -922,6 +989,10 @@ interface SceneProps {
   ultDimRef: MutableRefObject<number>;
   lightningFlashRef: MutableRefObject<number>;
   resetCitySignal: number;
+  collapseNearestSignal: number;
+  victoryPoseSignal: number;
+  victoryPoseSkipSignal: number;
+  victoryShowcaseActive: boolean;
   onToggleSandbox: () => void;
   upgradesRef: MutableRefObject<WaveUpgradesState>;
   fullHealSignal: number;
@@ -962,6 +1033,10 @@ function Scene({
   ultDimRef,
   lightningFlashRef,
   resetCitySignal,
+  collapseNearestSignal,
+  victoryPoseSignal,
+  victoryPoseSkipSignal,
+  victoryShowcaseActive,
   onToggleSandbox,
   upgradesRef,
   fullHealSignal,
@@ -976,11 +1051,27 @@ function Scene({
   const {camera, size} = useThree();
   const craterTex = useMemo(() => createCraterTexture(), []);
   const cosmicDomeTex = useMemo(() => createCosmicDomeTexture(), []);
+  const slashGeo = useMemo(() => createTaperedCrescentGeometry(), []);
+  const domeGeo = useMemo(() => new THREE.IcosahedronGeometry(1, 2), []);
+  const slashMats = useMemo(
+    () => Array.from({length: MAX_SLASHES}, () => createAnimeSlashShaderMaterial('#00ff88')),
+    [],
+  );
+  const domeMats = useMemo(
+    () => Array.from({length: MAX_DOMES}, () => createShockwaveDomeShaderMaterial('#fef08a')),
+    [],
+  );
   const destruction = useMemo(() => new DestructionManager(), []);
   const debrisPhysics = useMemo(() => new DebrisPhysicsManager(), []);
   const fireManager = useMemo(() => new FireManager(), []);
   const lightningPool = useMemo(() => new LightningBoltPool(), []);
   const beamPool = useMemo(() => new VolumetricBeamPool(), []);
+  const damagePool = useMemo(() => new FloatingNumberPool(), []);
+  const hitImpact = useMemo(() => new HitImpactSystem(), []);
+  const victoryStageVfxRef = useRef<THREE.Group>(null);
+  const victoryPillarMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const victoryRingMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const victoryOrbitRingRef = useRef<THREE.Mesh>(null);
   const duoIntroStateRef = useRef<DuoIntroState>({
     p1Pos: new THREE.Vector3(-1.6, 0, 26),
     p1RotY: 0,
@@ -993,9 +1084,11 @@ function Scene({
   useEffect(() => {
     return () => {
       lightningPool.dispose();
+      damagePool.dispose();
       beamPool.dispose();
+      hitImpact.dispose();
     };
-  }, [lightningPool, beamPool]);
+  }, [lightningPool, beamPool, damagePool, hitImpact]);
   const impactText = useMemo(() => new ImpactTextPool(), []);
   const replayBuffer = useMemo(() => new ReplayBuffer(), []);
   useEffect(() => {
@@ -1017,8 +1110,23 @@ function Scene({
       impactText.dispose();
       craterTex.dispose();
       cosmicDomeTex.dispose();
+      slashGeo.dispose();
+      domeGeo.dispose();
+      for (let i = 0; i < slashMats.length; i++) slashMats[i].dispose();
+      for (let i = 0; i < domeMats.length; i++) domeMats[i].dispose();
     };
-  }, [cosmicDomeTex, craterTex, debrisPhysics, destruction, fireManager, impactText]);
+  }, [
+    cosmicDomeTex,
+    craterTex,
+    debrisPhysics,
+    destruction,
+    domeGeo,
+    domeMats,
+    fireManager,
+    impactText,
+    slashGeo,
+    slashMats,
+  ]);
 
   // Visual Refs
   const playerGroupRef = useRef<THREE.Group>(null);
@@ -1158,17 +1266,14 @@ function Scene({
   const lightningRingRefs = useRef<Array<THREE.Mesh | null>>([]);
   const lightningBoltRefs = useRef<Array<THREE.Group | null>>([]);
 
-  const [damagePopups, setDamagePopups] = useState<FloatingDamage[]>([]);
   const [showBossFinishBanner, setShowBossFinishBanner] = useState(false);
   const [showPartnerReviveHint, setShowPartnerReviveHint] = useState(false);
   const [squadKinds, setSquadKinds] = useState<BossKind[]>(() =>
     getWaveSquad(waveNumber),
   );
   const [finishTargetIdx, setFinishTargetIdx] = useState(0);
-  const dmgIdRef = useRef(1);
-  const dmgListRef = useRef<FloatingDamage[]>([]);
 
-  const endlessCycle = Math.max(0, waveNumber - 6);
+  const endlessCycle = Math.max(0, waveNumber - TOTAL_CAMPAIGN_WAVES);
   const waveLeadKind = squadKinds[0] ?? 'cyberBruiser';
   const activeBossDef = VILLAIN_DEF_MAP[waveLeadKind];
 
@@ -2066,9 +2171,104 @@ function Scene({
     scoreSyncTimer: 0,
     dmgDirty: false,
     terminated: false,
+    // 3D Victory Pose Sequence state
+    victoryPoseActive: false,
+    victoryPoseElapsed: 0,
+    victoryPosePendingWave: 0,
+    victoryPoseHeroId: selectedHero as HeroId,
+    victoryPoseAnchorX: 0,
+    victoryPoseAnchorY: 0,
+    victoryPoseAnchorZ: 20,
+    victoryPoseYaw: 0,
+    victoryPoseBurstStage: 0,
+    victoryPoseSkipRequested: false,
+    victoryShowcaseElapsed: 0,
   });
 
   const playerPosForWeatherRef = sharedPlayerPosRef;
+
+  const startVictoryPoseSequence = useCallback(
+    (defeatedWave: number) => {
+      const s = sim.current;
+      s.victoryPoseActive = true;
+      s.victoryPoseElapsed = 0;
+      s.victoryPosePendingWave = defeatedWave;
+      s.victoryPoseHeroId = s.heroId;
+      s.victoryPoseBurstStage = 0;
+      s.victoryPoseSkipRequested = false;
+      s.bossActive = false;
+      s.bossKoSlowMoTimer = 0;
+      s.dramaticKoActive = false;
+      s.introActive = false;
+      s.royalIntroActive = false;
+      s.atkAnimId = 'none';
+      s.beamTimer = 0;
+      s.coneBlastTimer = 0;
+      s.flying = false;
+      s.grounded = true;
+      s.vel.set(0, 0, 0);
+
+      // Anchor winning hero cleanly in open street space with unobstructed hero lighting
+      const safeX = THREE.MathUtils.clamp(s.pos.x, -42, 42);
+      const safeZ = THREE.MathUtils.clamp(s.pos.z, -42, 42);
+      const safeY = getGroundHeight(safeX, safeZ);
+      s.victoryPoseAnchorX = safeX;
+      s.victoryPoseAnchorY = safeY;
+      s.victoryPoseAnchorZ = safeZ;
+      s.victoryPoseYaw = s.rotY;
+      s.pos.set(safeX, safeY, safeZ);
+
+      // Hide defeated villains cleanly during victory showcase
+      for (let vi = 0; vi < villainsRef.current.length; vi++) {
+        villainsRef.current[vi].active = false;
+        villainsRef.current[vi].hp = 0;
+        const vg = villainGroupRefs.current[vi];
+        if (vg) vg.visible = false;
+        villainPlateRefs.current[vi].current.visible = false;
+      }
+
+      if (document.pointerLockElement) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore
+        }
+      }
+      if (beamGroupRef.current) beamGroupRef.current.visible = false;
+      if (koSkyBeamRef.current) koSkyBeamRef.current.visible = false;
+
+      const hud = hudTelemetryRef.current;
+      hud.victoryPoseActive = true;
+      hud.victoryPoseElapsed = 0;
+      hud.victoryPoseHeroId = s.heroId;
+      hud.victoryPoseWave = defeatedWave;
+      hud.victoryPoseFinal = defeatedWave === 6;
+      hud.bossActive = false;
+      hud.dramaticFinishReady = false;
+      onHudSync();
+      gameAudio.playVictoryFanfare?.();
+    },
+    [hudTelemetryRef, onHudSync],
+  );
+
+  // Sandbox Tools / Direct Victory Pose Preview Trigger
+  const prevVictorySignalRef = useRef(victoryPoseSignal);
+  useEffect(() => {
+    if (victoryPoseSignal !== prevVictorySignalRef.current) {
+      prevVictorySignalRef.current = victoryPoseSignal;
+      startVictoryPoseSequence(waveNumber);
+    }
+  }, [startVictoryPoseSequence, victoryPoseSignal, waveNumber]);
+
+  const prevVictorySkipRef = useRef(victoryPoseSkipSignal);
+  useEffect(() => {
+    if (victoryPoseSkipSignal !== prevVictorySkipRef.current) {
+      prevVictorySkipRef.current = victoryPoseSkipSignal;
+      if (sim.current.victoryPoseActive) {
+        sim.current.victoryPoseSkipRequested = true;
+      }
+    }
+  }, [victoryPoseSkipSignal]);
 
   // Sync mid-fight Hero Hot-Swap from Sandbox Tools Panel or B Hot-Swap
   useEffect(() => {
@@ -2245,7 +2445,12 @@ function Scene({
         v.accentColor = def.accentColor;
         v.level = waveNumber;
         v.x = sx;
-        v.y = kind === 'voidOverlord' ? floorY + 7.5 : floorY;
+        v.y =
+          kind === 'voidOverlord'
+            ? floorY + 7.5
+            : kind === 'frostSovereign'
+              ? floorY + 5.2
+              : floorY;
         v.z = sz;
         v.vx = v.vy = v.vz = 0;
         v.rotX = 0;
@@ -2371,19 +2576,25 @@ function Scene({
     s.bossRotZ = 0;
     s.bossEntranceTimer = 2.6;
     s.waveSquadBanner =
-      waveNumber === 6
-        ? `WAVE 6 FINAL GAUNTLET — ${getWaveSquadTitle(waveNumber)}!`
-        : `WAVE ${waveNumber} — SQUAD INCOMING! (${getWaveSquadTitle(waveNumber)})`;
+      waveNumber === TOTAL_CAMPAIGN_WAVES
+        ? `WAVE ${TOTAL_CAMPAIGN_WAVES} FINAL GAUNTLET — ${getWaveSquadTitle(waveNumber)}!`
+        : `WAVE ${waveNumber} (${getWaveLevelTheme(waveNumber)}) — ${getWaveSquadTitle(waveNumber)}!`;
 
-    // Multi-Villain Squad Staging: Pick Highest-Rank Lead Villain (VEXUS > TITAN-X > RYUJIN > KAIRO) front-and-center!
+    // Multi-Villain Squad Staging: Pick Highest-Rank Lead Villain front-and-center!
     const rankOf = (k: BossKind) =>
       k === 'voidOverlord'
-        ? 4
-        : k === 'titanMech'
-          ? 3
-          : k === 'cyberSamurai'
-            ? 2
-            : 1;
+        ? 7
+        : k === 'frostSovereign'
+          ? 6
+          : k === 'magmaBerserker'
+            ? 5
+            : k === 'titanMech'
+              ? 4
+              : k === 'stormPhantom'
+                ? 3
+                : k === 'cyberSamurai'
+                  ? 2
+                  : 1;
     let leadIdx = 0;
     let bestRank = -1;
     for (let i = 0; i < squad.length; i++) {
@@ -2410,7 +2621,12 @@ function Scene({
         flankSlot++;
       }
       const fy = getGroundHeight(v.x, v.z);
-      v.y = v.kind === 'voidOverlord' ? fy + 6.0 : fy;
+      v.y =
+        v.kind === 'voidOverlord'
+          ? fy + 6.0
+          : v.kind === 'frostSovereign'
+            ? fy + 4.8
+            : fy;
       const grp = villainGroupRefs.current[i];
       if (grp) {
         grp.position.set(v.x, v.y, v.z);
@@ -2860,22 +3076,9 @@ function Scene({
 
   const pushDamageNumber = useCallback(
     (x: number, y: number, z: number, amount: number, color: string, label?: string) => {
-      const list = dmgListRef.current;
-      if (list.length >= MAX_DAMAGE_NUMS) list.shift();
-      list.push({
-        id: dmgIdRef.current++,
-        x: x + (Math.random() - 0.5) * 0.9,
-        y: y + 2.2,
-        z: z + (Math.random() - 0.5) * 0.9,
-        amount: Math.round(amount),
-        label,
-        color,
-        life: 0.8,
-        maxLife: 0.8,
-      });
-      sim.current.dmgDirty = true;
+      damagePool.spawn(x, y, z, amount, color, label);
     },
-    [],
+    [damagePool],
   );
 
   const damagePlayer = useCallback(
@@ -2950,6 +3153,16 @@ function Scene({
         if (kensaiIronParry) {
           spawnSparks(s.pos.x, s.pos.y + 1.4, s.pos.z, 14, '#00ff88', 46, 3.8);
         }
+        hitImpact.spawnHitImpact(
+          s.pos.x - Math.sin(s.rotY) * 0.9,
+          s.pos.y + 1.45,
+          s.pos.z - Math.cos(s.rotY) * 0.9,
+          -Math.sin(s.rotY),
+          0.25,
+          -Math.cos(s.rotY),
+          kensaiIronParry ? '#00ff88' : '#fef08a',
+          'heavy',
+        );
         spawnRing(s.pos.x, s.pos.y + 1.3, s.pos.z, 9.5, kensaiIronParry ? '#00ff88' : '#fbbf24', 0.38, 0, s.rotY);
         impactText.spawn('CLANG!', s.pos.x, s.pos.y + 2.2, s.pos.z, 5.2);
         // Stagger nearby villains backward (breaks Super-Armor cleanly!)
@@ -3180,42 +3393,29 @@ function Scene({
       const s = sim.current;
       if (res.justCollapsed) {
         s.collapsedBuildingsCount++;
-        s.shake = Math.max(s.shake, 1.6);
-        s.hitstop = Math.max(s.hitstop, 0.06);
-        s.collapseCamTimer = 2.45;
+        s.shake = Math.max(s.shake, 1.35);
+        s.hitstop = Math.max(s.hitstop, 0.055);
+        s.collapseCamTimer = COLLAPSE_DURATION;
         s.collapseFocusX = b.x;
         s.collapseFocusZ = b.z;
         s.collapseFocusH = b.h;
         s.score += 450;
-        s.bannerText = 'SKYSCRAPER SHATTERED!';
-        s.bannerTimer = 2.6;
+        s.bannerText = 'SKYSCRAPER COLLAPSING!';
+        s.bannerTimer = 3.1;
         gameAudio.playBuildingCollapseRumble();
-        triggerImpactLight(b.x, 12, b.z, '#f97316', 1.5);
-        // Fracture along diagonal break planes into 32 independent tumbling 3D slabs + 10 walkable/re-breakable platform slabs!
-        destruction.spawnBuildingShatterCollapse(
+        triggerImpactLight(b.x, res.breachedTierY, b.z, '#f97316', 1.4);
+        // Stage 1 Buckling & Fracture Seam Burst (subsequent mid-air shear & colossal ground slam fire in useFrame!)
+        destruction.spawnCollapseSeamBurst(
           b.x,
+          res.breachedTierY,
           b.z,
           b.w,
-          b.h,
           b.d,
           st.tiltDirX,
           st.tiltDirZ,
           facadeColor,
         );
-        debrisPhysics.spawnSolidSlabs(
-          b.x + st.tiltDirX * (b.w * 0.45),
-          8.5,
-          b.z + st.tiltDirZ * (b.d * 0.45),
-          10,
-          st.tiltDirX,
-          st.tiltDirZ,
-          12,
-          facadeColor,
-          destruction,
-        );
-        fireManager.spawnFire(b.x + b.w * 0.2, st.rubbleHeight * 0.8, b.z + b.d * 0.15, 2.6);
-        fireManager.spawnFire(b.x - b.w * 0.22, st.rubbleHeight * 0.65, b.z - b.d * 0.18, 2.1);
-        impactText.spawn('KRACK!', b.x, 14, b.z, 7.2);
+        impactText.spawn('KRACK!', b.x, Math.max(10, res.breachedTierY + 4), b.z, 7.2);
         return true;
       } else {
         if (res.breachedTierIdx >= 0) {
@@ -3258,6 +3458,64 @@ function Scene({
     },
     [debrisPhysics, destruction, fireManager, impactText, pushDamageNumber, triggerImpactLight],
   );
+
+  // Sandbox Tools: Collapse Nearest Standing Skyscraper directly in front of the player's camera view
+  useEffect(() => {
+    if (collapseNearestSignal <= 0) return;
+    const s = sim.current;
+    const fwdX = -Math.sin(s.camYaw);
+    const fwdZ = -Math.cos(s.camYaw);
+    let bestInFront = -1;
+    let bestInFrontScore = Infinity;
+    let bestAny = -1;
+    let bestAnyDist = Infinity;
+    for (let i = 0; i < CITY_LAYOUT.buildings.length; i++) {
+      const st = BUILDING_STRUCTURES[i];
+      if (!st || st.collapsed || st.collapsing) continue;
+      const b = CITY_LAYOUT.buildings[i];
+      const dx = b.x - s.pos.x;
+      const dz = b.z - s.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const dot = dist > 0.1 ? (dx * fwdX + dz * fwdZ) / dist : 0;
+      if (dist < bestAnyDist) {
+        bestAnyDist = dist;
+        bestAny = i;
+      }
+      if (dot > 0.45 && dist < 135) {
+        // Strongly favor tall towers squarely in front of the hero so the entire fall fills the viewport!
+        const score = dist - dot * 45 - b.h * 0.35;
+        if (score < bestInFrontScore) {
+          bestInFrontScore = score;
+          bestInFront = i;
+        }
+      }
+    }
+    const bestIdx = bestInFront >= 0 ? bestInFront : bestAny;
+    if (bestIdx >= 0) {
+      const b = CITY_LAYOUT.buildings[bestIdx];
+      // Topple sideways across the viewer's sightline so the full falling silhouette reads dramatically!
+      const rightX = Math.cos(s.camYaw);
+      const rightZ = -Math.sin(s.camYaw);
+      const sideSign = (b.x - s.pos.x) * rightX + (b.z - s.pos.z) * rightZ > 0 ? -1 : 1;
+      const fallX = rightX * sideSign * 0.85 - fwdX * 0.35;
+      const fallZ = rightZ * sideSign * 0.85 - fwdZ * 0.35;
+      const len = Math.hypot(fallX, fallZ) || 1;
+      // applyBuildingDamage tilts along (-nx, -nz), so set normal opposite the desired fall vector
+      const nx = -(fallX / len);
+      const nz = -(fallZ / len);
+      const hitY = Math.max(7, b.h * 0.34);
+      applyBuildingDamage(
+        bestIdx,
+        200,
+        b.x + nx * (b.w * 0.5),
+        hitY,
+        b.z + nz * (b.d * 0.5),
+        nx,
+        nz,
+        6.8,
+      );
+    }
+  }, [applyBuildingDamage, collapseNearestSignal]);
 
   /** Starts the 2.8-second Dramatic KO Finisher cinematic (3 unique finishers per hero: [X] cycles, [1/2/3] chooses!). */
   const startDramaticKo = useCallback((targetIdx?: number, requestedVariant?: 1 | 2 | 3) => {
@@ -3460,8 +3718,9 @@ function Scene({
         for (let vi = 0; vi < MAX_VILLAINS; vi++) {
           const v = villainsRef.current[vi];
           if (!v.active || v.hp <= 0) continue;
-          const bossH = v.kind === 'titanMech' ? 2.8 : 2.0;
-          const bossR = v.kind === 'titanMech' ? 2.8 : 2.0;
+          const isHeavyBoss = v.kind === 'titanMech' || v.kind === 'magmaBerserker';
+          const bossH = v.kind === 'titanMech' ? 2.8 : v.kind === 'magmaBerserker' ? 2.6 : 2.0;
+          const bossR = v.kind === 'titanMech' ? 2.8 : v.kind === 'magmaBerserker' ? 2.6 : 2.0;
           const dx = v.x - cx;
           const dy = v.y + bossH - cy;
           const dz = v.z - cz;
@@ -3483,10 +3742,10 @@ function Scene({
           const armorHeld = v.superArmor && !breaksSuperArmor && baseDamage < 90 && knockback < 45;
           if (!armorHeld) {
             const kbRes = heavyKineticSkid
-              ? v.kind === 'titanMech'
+              ? isHeavyBoss
                 ? 0.42
                 : 0.72
-              : v.kind === 'titanMech'
+              : isHeavyBoss
                 ? 0.16
                 : 0.34;
             v.vx += (dx / dist) * knockback * kbRes;
@@ -3509,11 +3768,37 @@ function Scene({
             pushDamageNumber(v.x, v.y + bossH + 2.0, v.z, 0, '#fde047', 'SUPER ARMOR!');
           }
 
+          // Exact 3D point-of-contact hit impact: colorful sparks, chiseled debris & distorted air ripple!
+          const contact = computeContactPoint(
+            s.pos.x,
+            s.pos.y + 1.45,
+            s.pos.z,
+            v.x,
+            v.y + bossH,
+            v.z,
+            bossR * 0.75,
+          );
+          const impactTier = classifyHitImpactTier(
+            finalDmg,
+            knockback,
+            breaksSuperArmor || heavyKineticSkid,
+          );
+          hitImpact.spawnHitImpact(
+            contact.x,
+            contact.y,
+            contact.z,
+            contact.nx,
+            contact.ny,
+            contact.nz,
+            color,
+            impactTier,
+          );
+
           pushDamageNumber(v.x, v.y + bossH + 1.4, v.z, finalDmg, color);
-          triggerImpactLight(v.x, v.y + bossH, v.z, color, 0.22);
-          spawnSparks(v.x, v.y + bossH, v.z, 9, color, 36, 2.8);
-          spawnBurst(v.x, v.y + bossH, v.z, 8, color, 6, 18, 0.34);
-          spawnBurst(v.x, v.y + bossH, v.z, 5, '#475569', 5, 14, 0.32, 24);
+          triggerImpactLight(contact.x, contact.y, contact.z, color, 0.24);
+          spawnSparks(contact.x, contact.y, contact.z, 9, color, 36, 2.8);
+          spawnBurst(contact.x, contact.y, contact.z, 8, color, 6, 18, 0.34);
+          spawnBurst(contact.x, contact.y, contact.z, 5, '#475569', 5, 14, 0.32, 24);
 
           if (finalDmg >= 75) {
             impactText.spawn(
@@ -3658,6 +3943,16 @@ function Scene({
           c.angY = (Math.random() - 0.5) * 8;
           c.angZ = (Math.random() > 0.5 ? 1 : -1) * (5 + Math.random() * 5);
           c.hp -= damage;
+          hitImpact.spawnHitImpact(
+            c.x,
+            c.y + 0.9,
+            c.z,
+            -dx / dist,
+            0.4,
+            -dz / dist,
+            color,
+            'light',
+          );
           if (c.hp <= 0 && !c.wrecked) {
             c.wrecked = true;
             s.score += 150;
@@ -3770,6 +4065,16 @@ function Scene({
             s.energy = Math.min(100, s.energy + 4);
             destruction.spawnFlyingRubble(cr.x, cr.y + 0.3, cr.z, 5, 14);
             spawnBurst(cr.x, cr.y + 0.4, cr.z, 10, cr.color, 6, 18, 0.35);
+            hitImpact.spawnHitImpact(
+              cr.x,
+              cr.y + 0.55,
+              cr.z,
+              -dx / dist,
+              0.45,
+              -dz / dist,
+              color,
+              'light',
+            );
           } else {
             cr.launched = true;
             cr.isSleeping = false;
@@ -3790,6 +4095,7 @@ function Scene({
       debrisPhysics,
       destruction,
       fireManager,
+      hitImpact,
       impactText,
       pushDamageNumber,
       spawnBurst,
@@ -3860,6 +4166,66 @@ function Scene({
       return;
     }
 
+    // Keep live 3D Hero Victory Pose orbiting smoothly behind Wave 6 Victory Banner & VICTORY screen!
+    if (victoryShowcaseActive) {
+      const rawShowcaseDt = Math.min(delta, 0.05);
+      s.victoryShowcaseElapsed += rawShowcaseDt;
+      const vt = VICTORY_POSE_DURATION + s.victoryShowcaseElapsed;
+      const ha = heroAnimRef.current;
+      ha.victoryPoseActive = true;
+      ha.victoryPoseElapsed = vt;
+      ha.speed = 0;
+      ha.grounded = true;
+      ha.flying = false;
+      ha.attackAnimId = 'none';
+      ha.attackPhase = 'none';
+      ha.introShot = 0;
+      ha.dramaticBeat = 0;
+      if (playerGroupRef.current) {
+        playerGroupRef.current.visible = true;
+        playerGroupRef.current.position.set(
+          s.victoryPoseAnchorX,
+          s.victoryPoseAnchorY,
+          s.victoryPoseAnchorZ,
+        );
+        playerGroupRef.current.rotation.y = s.victoryPoseYaw;
+      }
+      if (victoryStageVfxRef.current) {
+        const vp = VICTORY_POSE_PROFILES[s.heroId];
+        victoryStageVfxRef.current.visible = true;
+        victoryStageVfxRef.current.position.set(
+          s.victoryPoseAnchorX,
+          s.victoryPoseAnchorY,
+          s.victoryPoseAnchorZ,
+        );
+        if (victoryPillarMatRef.current) victoryPillarMatRef.current.color.set(vp.accentColor);
+        if (victoryRingMatRef.current) victoryRingMatRef.current.color.set(vp.secondaryColor);
+        if (victoryOrbitRingRef.current) {
+          victoryOrbitRingRef.current.rotation.z += rawShowcaseDt * 1.4;
+        }
+      }
+      const cf = computeVictoryCameraFrame(
+        s.heroId,
+        vt,
+        s.victoryPoseAnchorX,
+        s.victoryPoseAnchorY,
+        s.victoryPoseAnchorZ,
+        s.victoryPoseYaw,
+      );
+      camera.position.set(cf.camX, cf.camY, cf.camZ);
+      camera.lookAt(cf.lookX, cf.lookY, cf.lookZ);
+      const pCam = camera as THREE.PerspectiveCamera;
+      if (Math.abs(pCam.fov - cf.fov) > 0.05) {
+        pCam.fov = cf.fov;
+        pCam.updateProjectionMatrix();
+      }
+      return;
+    } else if (!s.victoryPoseActive && victoryStageVfxRef.current) {
+      victoryStageVfxRef.current.visible = false;
+      heroAnimRef.current.victoryPoseActive = false;
+      partnerAnimRef.current.victoryPoseActive = false;
+    }
+
     if (gameState.status !== 'PLAYING' || isPaused || s.terminated) {
       return;
     }
@@ -3905,10 +4271,10 @@ function Scene({
       onCycleGraphicsQuality();
     }
 
-    // Throttled React HUD Sync (~13.3 Hz / every 75ms) across ALL gameplay, intro & replay states!
+    // Throttled React HUD Sync (~10 Hz / every 100ms) across ALL gameplay, intro & replay states!
     const syncHudThrottled = (stepDt: number, force = false) => {
       s.hudSyncTimer += stepDt;
-      if (force || s.hudSyncTimer >= 0.075) {
+      if (force || s.hudSyncTimer >= 0.1) {
         s.hudSyncTimer = 0;
         onHudSync();
       }
@@ -5167,7 +5533,15 @@ function Scene({
         const vf = getGroundHeight(v.x, v.z);
         if (vi !== leadIdx) {
           grp.visible = el >= 0.45;
-          grp.position.set(v.x, v.kind === 'voidOverlord' ? vf + 5.5 : vf, v.z);
+          grp.position.set(
+            v.x,
+            v.kind === 'voidOverlord'
+              ? vf + 5.5
+              : v.kind === 'frostSovereign'
+                ? vf + 4.8
+                : vf,
+            v.z,
+          );
           grp.rotation.set(0, Math.PI, 0);
         }
       }
@@ -5472,8 +5846,39 @@ function Scene({
             camera.lookAt(cx, cy + 3.2, cz);
           }
         }
+      } else if (leadKind === 'stormPhantom' || leadKind === 'magmaBerserker') {
+        // VOLTUS (Storm Phantom) & IGNIS (Magma Berserker) — High-Impact Sky Drop Entry!
+        camera.up.set(0, 1, 0);
+        const isVoltus = leadKind === 'stormPhantom';
+        const landT = Math.min(1, el / 0.72);
+        const curY = el < 0.72 ? THREE.MathUtils.lerp(cy + 34, cy, landT * landT) : cy;
+        if (lead) lead.y = curY;
+        if (leadGrp) {
+          leadGrp.visible = true;
+          leadGrp.position.set(cx, curY, cz);
+          leadGrp.rotation.set(0, Math.PI, 0);
+        }
+        if (el >= 0.72 && s.royalIntroFired < 1) {
+          s.royalIntroFired = 1;
+          gameAudio.playCraterRumble(1.0);
+          if (isVoltus) {
+            lightningPool.spawnBolt(cx, cy + 38, cz, cx, cy + 0.5, cz, '#22d3ee', 0.45, 0.52, 2.8);
+            spawnRing(cx, cy + 0.35, cz, 14, '#22d3ee', 0.55);
+            hitImpact.spawnHitImpact(cx, cy + 1.2, cz, 0, 1, 0, '#22d3ee', 'heavy');
+          } else {
+            destruction.spawnRoadCrater(cx, cz, 6.2, 'fieryCrater', 10);
+            destruction.spawnEmbers(cx, cy + 0.8, cz, 18, '#f97316', 28);
+            spawnRing(cx, cy + 0.35, cz, 16, '#f97316', 0.6);
+            hitImpact.spawnHitImpact(cx, cy + 1.2, cz, 0, 1, 0, '#f97316', 'heavy');
+          }
+          s.shake = Math.max(s.shake, 0.55);
+        }
+        const camDist = el < 1.2 ? 12.5 : THREE.MathUtils.lerp(7.6, 10.2, Math.min(1, (el - 1.2) / 1.8));
+        _vCamDesired.set(cx + Math.sin(el * 0.65) * 2.4, cy + 2.6, cz + camDist);
+        camera.position.lerp(_vCamDesired, Math.min(1, rawDt * 9));
+        camera.lookAt(cx, curY + 2.2, cz);
       } else {
-        // VEXUS ("Cosmic Overlord") — 3.4-SECOND DARK GALAXY SKY PORTAL ENTRY:
+        // VEXUS ("Cosmic Overlord") & KRYOS ("Frost Sovereign") — 3.4-SECOND SKY PORTAL ENTRY:
         // Keep camera.up.set(0, 1, 0) on ALL 3 shots & align Shot 2 front-quarter close-up strictly along VEXUS's true world forward vector (+Z)!
         // Shot 1 (0.0–1.0s): Low street-level camera tilts UP into stormy sky as swirling dark-violet galaxy rift opens 26u above wet intersection, casting deep purple light across skyscrapers while nearby raindrops pause & drift gently upward!
         // Shot 2 (1.0–2.4s): VEXUS descends effortlessly upright out of swirling starfield rift with arms folded & galaxy cape billowing upward; tight front-quarter close-up as glowing violet eyes flare bright & 10 small asphalt pebbles lift slowly off street below!
@@ -5621,6 +6026,7 @@ function Scene({
       updateImpactLightPool(rawDt);
       destruction.update(fxDt, cx, cz, camera.position.x, camera.position.z);
       lightningPool.update(rawDt);
+      hitImpact.update(fxDt, camera);
       beamPool.endFrame();
 
       // Update GPU-instanced rings & sparks during Royal Villain Entrance
@@ -5706,7 +6112,12 @@ function Scene({
           villainAnimRefs.current[vi].current.royalIntroTime = 0;
           if (v.active && grp) {
             const vf = getGroundHeight(v.x, v.z);
-            v.y = v.kind === 'voidOverlord' ? vf + 6.5 : vf;
+            v.y =
+              v.kind === 'voidOverlord'
+                ? vf + 6.5
+                : v.kind === 'frostSovereign'
+                  ? vf + 4.8
+                  : vf;
             grp.visible = true;
             grp.position.set(v.x, v.y, v.z);
             villainPlateRefs.current[vi].current.visible = true;
@@ -7806,9 +8217,11 @@ function Scene({
         mesh.visible = true;
         mesh.position.set(d.x, d.y, d.z);
         mesh.scale.set(rad, rad, rad);
-        const mat = mesh.material as THREE.MeshBasicMaterial;
-        mat.color.set(d.color);
-        mat.opacity = (1 - prog) * 0.62;
+        const mat = domeMats[i];
+        mat.uniforms.uColor.value.set(d.color);
+        mat.uniforms.uProgress.value = prog;
+        mat.uniforms.uOpacity.value = Math.pow(1 - prog, 1.05) * 0.86;
+        mat.uniforms.uTime.value = (d.maxLife - d.life) * 2.4;
       }
       const spMesh = sparkMeshRef.current;
       if (spMesh) {
@@ -7922,14 +8335,7 @@ function Scene({
 
         const defeated = s.dramaticKoPendingWave;
         s.dramaticKoPendingWave = 0;
-        if (document.pointerLockElement) {
-          try {
-            document.exitPointerLock();
-          } catch {
-            // Ignore
-          }
-        }
-        onBossDefeated(defeated);
+        startVictoryPoseSequence(defeated);
       }
       return;
     }
@@ -8009,6 +8415,7 @@ function Scene({
       camera.position.lerp(_vCamDesired, Math.min(1, rawDt * 8));
       camera.lookAt(s.bossX, s.bossY + 2.2, s.bossZ);
       destruction.update(koDt, s.pos.x, s.pos.z);
+      hitImpact.update(koDt, camera);
       impactText.update(rawDt);
 
       if (s.bossKoSlowMoTimer <= 0) {
@@ -8016,18 +8423,199 @@ function Scene({
         if (koSkyBeamRef.current) koSkyBeamRef.current.visible = false;
         const defeated = s.bossKoPendingWave;
         s.bossKoPendingWave = 0;
-        if (document.pointerLockElement) {
-          try {
-            document.exitPointerLock();
-          } catch {
-            // Ignore
-          }
-        }
-        onBossDefeated(defeated);
+        startVictoryPoseSequence(defeated);
       }
       return;
     } else if (koSkyBeamRef.current) {
       koSkyBeamRef.current.visible = false;
+    }
+
+    // ========================================================================
+    // 3.8-SECOND LIVE 3D HERO VICTORY POSE SEQUENCE (Post-Boss / Wave Defeat!)
+    // Uses the live 3D HeroAvatar performing a signature hero pose on a sweeping
+    // low-angle hero-orbit camera + celebratory light pillar & energy rings!
+    // ========================================================================
+    if (s.victoryPoseActive) {
+      s.victoryPoseElapsed += rawDt;
+      const vt = s.victoryPoseElapsed;
+      const vHero = s.victoryPoseHeroId;
+      const vp = VICTORY_POSE_PROFILES[vHero];
+      const ax = s.victoryPoseAnchorX;
+      const ay = s.victoryPoseAnchorY;
+      const az = s.victoryPoseAnchorZ;
+      const yaw = s.victoryPoseYaw;
+
+      s.impactFlash = Math.max(0, s.impactFlash - rawDt * 2.6);
+      s.chromaticFlash = Math.max(0, s.chromaticFlash - rawDt * 3);
+      darkMoodRef.current = THREE.MathUtils.lerp(darkMoodRef.current, 0.14, Math.min(1, rawDt * 4));
+      ultDimRef.current = THREE.MathUtils.lerp(ultDimRef.current, 0.08, Math.min(1, rawDt * 4));
+
+      // Lock winning hero cleanly at victory spotlight anchor
+      if (playerGroupRef.current) {
+        playerGroupRef.current.visible = true;
+        playerGroupRef.current.position.set(ax, ay, az);
+        playerGroupRef.current.rotation.set(0, yaw, 0);
+      }
+      playerPlateRef.current.visible = false;
+
+      // Drive winning hero's signature 3D victory choreography!
+      const ha = heroAnimRef.current;
+      ha.victoryPoseActive = true;
+      ha.victoryPoseElapsed = vt;
+      ha.speed = 0;
+      ha.grounded = true;
+      ha.flying = false;
+      ha.dashing = false;
+      ha.isBlocking = false;
+      ha.isPowerCharging = false;
+      ha.attackAnimId = 'none';
+      ha.attackPhase = 'none';
+      ha.introShot = 0;
+      ha.dramaticBeat = 0;
+      ha.hurtTimer = 0;
+
+      // Position active P2 partner hero beside P1 striking their own victory pose!
+      if (partnerGroupRef.current) {
+        if (s.partnerActive && !s.partnerDowned) {
+          const rightX = Math.cos(yaw);
+          const rightZ = -Math.sin(yaw);
+          const backX = Math.sin(yaw);
+          const backZ = Math.cos(yaw);
+          const px2 = ax + rightX * 2.15 + backX * 1.15;
+          const pz2 = az + rightZ * 2.15 + backZ * 1.15;
+          partnerGroupRef.current.visible = true;
+          partnerGroupRef.current.position.set(px2, getGroundHeight(px2, pz2), pz2);
+          partnerGroupRef.current.rotation.set(0, yaw - 0.18, 0);
+          partnerPlateRef.current.visible = false;
+          const pa = partnerAnimRef.current;
+          pa.victoryPoseActive = true;
+          pa.victoryPoseElapsed = Math.max(0, vt - 0.2);
+          pa.speed = 0;
+          pa.grounded = true;
+          pa.flying = false;
+          pa.attackAnimId = 'none';
+          pa.attackPhase = 'none';
+          pa.introShot = 0;
+          pa.dramaticBeat = 0;
+        } else {
+          partnerGroupRef.current.visible = false;
+        }
+      }
+
+      // Celebratory 3D Victory Light Column & Rotating Ground Halo
+      if (victoryStageVfxRef.current) {
+        victoryStageVfxRef.current.visible = true;
+        victoryStageVfxRef.current.position.set(ax, ay, az);
+        if (victoryPillarMatRef.current) {
+          victoryPillarMatRef.current.color.set(vp.accentColor);
+          victoryPillarMatRef.current.opacity = 0.22 + Math.sin(vt * 4.5) * 0.06;
+        }
+        if (victoryRingMatRef.current) {
+          victoryRingMatRef.current.color.set(vp.secondaryColor);
+        }
+        if (victoryOrbitRingRef.current) {
+          victoryOrbitRingRef.current.rotation.z = vt * 1.65;
+          const pulse = 1 + Math.sin(vt * 5.0) * 0.07;
+          victoryOrbitRingRef.current.scale.set(pulse, pulse, 1);
+        }
+      }
+
+      // Two celebratory particle & shockwave bursts (opening flare + pose lock-in!)
+      if (s.victoryPoseBurstStage === 0) {
+        s.victoryPoseBurstStage = 1;
+        spawnRing(ax, ay + 0.25, az, 12, vp.accentColor, 0.65);
+        spawnSparks(ax, ay + 1.4, az, 20, vp.secondaryColor, 18, 2.2);
+        triggerImpactLight(ax, ay + 2.5, az, vp.accentColor, 0.85);
+      } else if (s.victoryPoseBurstStage === 1 && vt >= 0.92) {
+        s.victoryPoseBurstStage = 2;
+        spawnRing(ax, ay + 0.35, az, 16, vp.secondaryColor, 0.72);
+        spawnSparks(ax, ay + 1.8, az, 24, vp.accentColor, 20, 2.5);
+        triggerImpactLight(ax, ay + 2.8, az, vp.secondaryColor, 1.0);
+      }
+
+      // Smooth sweeping low-angle hero-orbit victory camera
+      const cf = computeVictoryCameraFrame(vHero, vt, ax, ay, az, yaw);
+      const lerpAlpha = vt < 0.08 ? 1 : Math.min(1, rawDt * 7.5);
+      _vCamDesired.set(cf.camX, cf.camY, cf.camZ);
+      camera.position.lerp(_vCamDesired, lerpAlpha);
+      camera.lookAt(cf.lookX, cf.lookY, cf.lookZ);
+      const pCam = camera as THREE.PerspectiveCamera;
+      pCam.fov = THREE.MathUtils.lerp(pCam.fov, cf.fov, Math.min(1, rawDt * 8));
+      pCam.updateProjectionMatrix();
+
+      // Keep floating particles/rings/damage sprites animating cleanly during victory pose
+      updateInstancedRings(rawDt);
+      damagePool.update(rawDt);
+      destruction.update(rawDt, ax, az);
+
+      // Update spark streaks so celebratory sparks fly cleanly!
+      const spMesh = sparkMeshRef.current;
+      if (spMesh) {
+        for (let i = 0; i < sparksRef.current.length; i++) {
+          const sp = sparksRef.current[i];
+          if (!sp.active) {
+            _dummy.position.set(0, -999, 0);
+            _dummy.scale.set(0.001, 0.001, 0.001);
+            _dummy.updateMatrix();
+            spMesh.setMatrixAt(i, _dummy.matrix);
+            continue;
+          }
+          sp.life -= rawDt;
+          if (sp.life <= 0) {
+            sp.active = false;
+            _dummy.position.set(0, -999, 0);
+            _dummy.scale.set(0.001, 0.001, 0.001);
+            _dummy.updateMatrix();
+            spMesh.setMatrixAt(i, _dummy.matrix);
+            continue;
+          }
+          sp.x += sp.dx * sp.speed * rawDt;
+          sp.y += (sp.dy * sp.speed + 2.4) * rawDt;
+          sp.z += sp.dz * sp.speed * rawDt;
+          const ratio = sp.life / sp.maxLife;
+          _dummy.position.set(sp.x, sp.y, sp.z);
+          _vA.set(sp.dx, sp.dy + 0.3, sp.dz).normalize();
+          _quatA.setFromUnitVectors(_upVec, _vA);
+          _dummy.quaternion.copy(_quatA);
+          _dummy.scale.set(0.28 * ratio, sp.len * ratio, 1);
+          _dummy.updateMatrix();
+          spMesh.setMatrixAt(i, _dummy.matrix);
+          _color.set(sp.color);
+          spMesh.setColorAt(i, _color);
+        }
+        spMesh.instanceMatrix.needsUpdate = true;
+        if (spMesh.instanceColor) spMesh.instanceColor.needsUpdate = true;
+      }
+
+      // Sync victory HUD timer & allow Space / Enter / button skip after 0.55s
+      const hud = hudTelemetryRef.current;
+      hud.victoryPoseActive = true;
+      hud.victoryPoseElapsed = vt;
+      hud.victoryPoseHeroId = vHero;
+      hud.victoryPoseWave = s.victoryPosePendingWave;
+      hud.victoryPoseFinal = s.victoryPosePendingWave === 6;
+      hud.score = s.score;
+      syncHudThrottled(rawDt, vt < 0.08);
+
+      const skipKey = Boolean(actions.tap || actions.confirm);
+      const userSkipped =
+        canSkipVictoryPose(vt) && (s.victoryPoseSkipRequested || skipKey);
+      if (isVictoryPoseComplete(vt) || userSkipped) {
+        const defeated = s.victoryPosePendingWave;
+        s.victoryPoseActive = false;
+        s.victoryPosePendingWave = 0;
+        s.victoryPoseSkipRequested = false;
+        s.victoryShowcaseElapsed = 0;
+        hud.victoryPoseActive = false;
+        if (defeated !== 6) {
+          ha.victoryPoseActive = false;
+          partnerAnimRef.current.victoryPoseActive = false;
+          if (victoryStageVfxRef.current) victoryStageVfxRef.current.visible = false;
+        }
+        onHudSync();
+        onBossDefeated(defeated);
+      }
+      return;
     }
 
     // ========================================================================
@@ -8365,6 +8953,168 @@ function Scene({
     s.dutchRollTimer = Math.max(0, s.dutchRollTimer - rawDt);
     s.ultThreeCutTimer = Math.max(0, s.ultThreeCutTimer - rawDt);
     s.backupDropCamTimer = Math.max(0, s.backupDropCamTimer - rawDt);
+
+    // MULTI-STAGE SKYSCRAPER FALL SIMULATION (Buckle -> Implosion Blowouts -> Mid-Air Shear -> Pyroclastic Ground Slam -> Sculpted Rubble!)
+    for (let bi = 0; bi < BUILDING_STRUCTURES.length; bi++) {
+      const bst = BUILDING_STRUCTURES[bi];
+      if (!bst || !bst.collapsing) continue;
+      const b = CITY_LAYOUT.buildings[bi];
+      const prevElapsed = bst.collapseElapsed;
+      bst.collapseElapsed += rawDt;
+      const ev = computeCollapseEventStep(prevElapsed, bst.collapseElapsed);
+      const facadeColor =
+        b.archStyle === 'glassTower'
+          ? '#3b5575'
+          : b.archStyle === 'concreteMidrise'
+            ? '#8c8378'
+            : b.archStyle === 'cyberTower'
+              ? '#314957'
+              : '#3c4358';
+      const seamY = (bst.breakTierIdx + 0.5) * (b.h / Math.max(1, bst.tierCount));
+      const imp = computeFallImpactPoint(b.x, b.z, b.h, bst.tiltDirX, bst.tiltDirZ);
+
+      // Continuous seismic dust & tumbling rock gravel streaming off the falling skyscraper
+      if (bst.collapseElapsed < 2.35 && Math.random() < rawDt * 14) {
+        const pFrac = Math.min(1, bst.collapseElapsed / 2.05);
+        const cx = b.x + bst.tiltDirX * (imp.reach * pFrac * 0.55) + (Math.random() - 0.5) * b.w * 0.5;
+        const cz = b.z + bst.tiltDirZ * (imp.reach * pFrac * 0.55) + (Math.random() - 0.5) * b.d * 0.5;
+        const cy = Math.max(1.8, b.h * (0.58 - pFrac * 0.44));
+        destruction.spawnDustCloud(cx, cy, cz, 2, 2.8 + pFrac * 2.0, '#94a3b8', bst.tiltDirX * 2.8, bst.tiltDirZ * 2.8);
+      }
+
+      if (ev.faultBurst) {
+        s.shake = Math.max(s.shake, 1.25);
+        destruction.spawnEmbers(b.x, seamY, b.z, 26, '#38bdf8', 28);
+        destruction.spawnGlassShards(b.x, seamY, b.z, bst.tiltDirX, bst.tiltDirZ, 30);
+        destruction.spawnFlyingRubble(b.x + bst.tiltDirX * b.w * 0.35, seamY, b.z + bst.tiltDirZ * b.d * 0.35, 16, 18);
+        spawnSparks(b.x, seamY, b.z, 16, '#fde047', 26, 2.4);
+        // Snapping high-voltage building power conduits flashing across the fracture seam!
+        for (let ci = 0; ci < 3; ci++) {
+          const ang = (ci / 3) * Math.PI * 2;
+          lightningPool.spawnBolt(
+            b.x + Math.cos(ang) * b.w * 0.45,
+            seamY + 1.5,
+            b.z + Math.sin(ang) * b.d * 0.45,
+            b.x + bst.tiltDirX * b.w * 0.55,
+            seamY - 2.2,
+            b.z + bst.tiltDirZ * b.d * 0.55,
+            ci === 0 ? '#38bdf8' : '#fef08a',
+            0.22,
+            0.28,
+            1.4,
+          );
+        }
+      }
+
+      if (ev.implosionFlash) {
+        // Cascading floor-line structural blowout right as the tower breaks past buckling into topple!
+        s.shake = Math.max(s.shake, 1.45);
+        gameAudio.playRockCrack();
+        const fx = b.x + bst.tiltDirX * b.w * 0.4;
+        const fy = Math.max(5.5, seamY + b.h * 0.12);
+        const fz = b.z + bst.tiltDirZ * b.d * 0.4;
+        triggerImpactLight(fx, fy, fz, '#fb923c', 0.85);
+        spawnDome(fx, fy, fz, Math.max(7.5, b.w * 0.65), '#f97316', 0.42);
+        spawnRing(fx, fy, fz, Math.max(10, b.w * 0.85), '#fde047', 0.36);
+        destruction.spawnEmbers(fx, fy, fz, 24, '#f97316', 30);
+        destruction.spawnFlyingRubble(fx, fy, fz, 18, 22);
+      }
+
+      if (ev.midShear) {
+        s.shake = Math.max(s.shake, 1.5);
+        const my = Math.max(6, b.h * 0.42);
+        triggerImpactLight(imp.midX, my, imp.midZ, '#fb923c', 1.0);
+        spawnDome(imp.midX, my, imp.midZ, Math.max(8.5, b.w * 0.72), '#fb923c', 0.45);
+        destruction.spawnCollapseSeamBurst(
+          imp.midX,
+          Math.max(6, b.h * 0.44),
+          imp.midZ,
+          b.w * 0.9,
+          b.d * 0.9,
+          bst.tiltDirX,
+          bst.tiltDirZ,
+          facadeColor,
+        );
+        destruction.spawnFlyingRubble(imp.midX, my, imp.midZ, 22, 24);
+      }
+
+      if (ev.secondaryCollapse) {
+        // Upper-story blowout detonation as top floors whip sideways into freefall!
+        s.shake = Math.max(s.shake, 1.6);
+        const sy = Math.max(7, b.h * 0.32);
+        triggerImpactLight(imp.midX, sy, imp.midZ, '#f59e0b', 0.9);
+        spawnDome(imp.midX, sy, imp.midZ, Math.max(9.5, b.w * 0.75), '#f59e0b', 0.44);
+        destruction.spawnEmbers(imp.midX, sy, imp.midZ, 26, '#fb923c', 32);
+        destruction.spawnGlassShards(imp.midX, sy + 3, imp.midZ, bst.tiltDirX, bst.tiltDirZ, 30);
+        lightningPool.spawnBolt(
+          imp.midX - bst.tiltDirZ * 5,
+          sy + 4,
+          imp.midZ + bst.tiltDirX * 5,
+          imp.midX + bst.tiltDirZ * 5,
+          sy - 2,
+          imp.midZ - bst.tiltDirX * 5,
+          '#fef08a',
+          0.22,
+          0.24,
+          1.3,
+        );
+      }
+
+      if (ev.lateCrush) {
+        s.shake = Math.max(s.shake, 1.65);
+        destruction.spawnFlyingRubble(imp.midX, 7.5, imp.midZ, 28, 25);
+        destruction.spawnGlassShards(imp.midX, 9.0, imp.midZ, bst.tiltDirX, bst.tiltDirZ, 32);
+        destruction.spawnDustCloud(imp.midX, 4.0, imp.midZ, 14, 4.8, '#cbd5e1', bst.tiltDirX * 4.5, bst.tiltDirZ * 4.5);
+      }
+
+      if (ev.groundSlam) {
+        s.shake = Math.max(s.shake, 2.45);
+        s.hitstop = Math.max(s.hitstop, 0.055);
+        s.fovKick = Math.max(s.fovKick, 11.5);
+        s.bannerText = 'SKYSCRAPER SHATTERED!';
+        s.bannerTimer = Math.max(s.bannerTimer, 2.2);
+        gameAudio.playBuildingGroundSlam();
+        triggerImpactLight(imp.x, 8, imp.z, '#f97316', 2.0);
+        // Colossal Fresnel impact blast dome + sunken crater + sweeping pyroclastic dust wall + tumbling chiseled boulders!
+        spawnDome(imp.x, 3.2, imp.z, Math.max(15, imp.reach * 0.62), '#f97316', 0.56);
+        spawnDome(imp.midX, 4.0, imp.midZ, Math.max(11, imp.reach * 0.45), '#fef08a', 0.42);
+        destruction.spawnRoadCrater(imp.x, imp.z, Math.min(12.0, Math.max(7.0, b.w * 0.65)), 'crater', 18, true);
+        destruction.spawnPyroclasticDustWave(imp.midX, imp.midZ, Math.max(14, imp.reach * 0.62), bst.tiltDirX, bst.tiltDirZ);
+        spawnMultiRingShockwave(imp.x, 0.55, imp.z, Math.max(16, imp.reach * 0.72), '#fb923c');
+        destruction.spawnBuildingShatterCollapse(
+          imp.midX,
+          imp.midZ,
+          b.w,
+          b.h * 0.55,
+          b.d,
+          bst.tiltDirX,
+          bst.tiltDirZ,
+          facadeColor,
+        );
+        debrisPhysics.spawnSolidSlabs(
+          imp.x,
+          7.6,
+          imp.z,
+          12,
+          bst.tiltDirX,
+          bst.tiltDirZ,
+          14,
+          facadeColor,
+          destruction,
+        );
+        destruction.spawnEmbers(imp.midX, 4.5, imp.midZ, 34, '#fb923c', 36);
+        fireManager.spawnFire(b.x + bst.tiltDirX * b.w * 0.28, bst.rubbleHeight * 0.85, b.z + bst.tiltDirZ * b.d * 0.28, 3.1);
+        fireManager.spawnFire(imp.midX, 1.4, imp.midZ, 2.6);
+        fireManager.spawnFire(imp.x, 1.1, imp.z, 2.1);
+        impactText.spawn('CRAAAASH!', imp.midX, 14, imp.midZ, 8.8);
+      }
+
+      if (ev.finished) {
+        bst.collapsing = false;
+        bst.collapsed = true;
+        for (let ti = 0; ti < bst.tierIntact.length; ti++) bst.tierIntact[ti] = false;
+      }
+    }
 
     // 0.9s CINEMATIC Q ULTIMATE SLOW-MOTION (0.25x world speed!)
     if (s.cinematicTimer > 0) {
@@ -9608,16 +10358,33 @@ function Scene({
           spawnSparks(s.pos.x, s.pos.y + 1.2, s.pos.z, 14, '#ffffff', 32, 2.6);
           pushDamageNumber(s.pos.x, s.pos.y + 2.2, s.pos.z, 0, '#fde047', 'VANISH FOLLOW-UP!');
         } else {
-          // RMB — PHASE BLINK: Instant short-range teleport dash leaving a fading golden afterimage + brief i-frames!
+          // RMB — INSTANT TRANSMISSION: High-speed golden warp leaving afterimage, Fresnel burst & lightning tether!
+          const startX = s.pos.x;
+          const startY = s.pos.y + 1.3;
+          const startZ = s.pos.z;
           gameAudio.playTeleportChirp();
-          triggerImpactLight(s.pos.x, s.pos.y + 1.4, s.pos.z, '#fde047', 0.2);
-          spawnRing(s.pos.x, s.pos.y + 1.2, s.pos.z, 5.2, '#fde047', 0.3, 0, s.camYaw);
+          triggerImpactLight(startX, startY, startZ, '#fde047', 0.22);
+          spawnRing(startX, startY, startZ, 5.4, '#fde047', 0.28, 0, s.camYaw);
           _vRayOrigin.set(s.pos.x, s.pos.y + 1.4, s.pos.z);
           const ray = raycastBuildings(_vRayOrigin, _vCamDir, 22, _vRayHit);
           const dist = ray.hit ? Math.max(2, ray.dist - 1.5) : 20;
           s.pos.addScaledVector(_vCamDir, dist);
           s.pos.y = Math.max(getGroundHeight(s.pos.x, s.pos.z) + 0.2, s.pos.y);
-          spawnRing(s.pos.x, s.pos.y + 1.2, s.pos.z, 6, '#34d399', 0.35, 0, s.camYaw);
+          spawnDome(s.pos.x, s.pos.y + 1.2, s.pos.z, 4.6, '#38bdf8', 0.24);
+          spawnRing(s.pos.x, s.pos.y + 1.2, s.pos.z, 6.4, '#fde047', 0.32, 0, s.camYaw);
+          spawnSparks(s.pos.x, s.pos.y + 1.2, s.pos.z, 12, '#fde047', 34, 2.4);
+          lightningPool.spawnBolt(
+            startX,
+            startY,
+            startZ,
+            s.pos.x,
+            s.pos.y + 1.3,
+            s.pos.z,
+            '#fde047',
+            0.18,
+            0.22,
+            1.0,
+          );
         }
       } else if (s.heroId === 'vector') {
         let grappled = false;
@@ -9762,16 +10529,16 @@ function Scene({
         }
         s.cinematicBannerText =
           s.heroId === 'titan'
-            ? 'APEX SHATTER!'
+            ? 'SERIOUS PUNCH!'
             : s.heroId === 'solaris'
-              ? 'STARLIGHT CANNON!'
+              ? 'SUPER KAMEHAMEHA!'
               : s.heroId === 'kaze'
-                ? 'TEMPEST VORTEX!'
+                ? 'RASENSHURIKEN!'
                 : s.heroId === 'aether'
-                  ? 'PRISM CONVERGENCE!'
+                  ? 'HOLLOW PURPLE!'
                   : s.heroId === 'kensai'
-                    ? 'EMERALD WYRM SURGE!'
-                    : 'GIANT MAGMA SLAM!';
+                    ? 'DRAGON TWISTER!'
+                    : 'RED ROC SLAM!';
 
         if (s.heroId === 'titan') {
           // Exact 0.4s shadowed windup pulling rain & pebbles inward -> active lunge -> 0.4s dash-cancelable Cold Hold!
@@ -9988,11 +10755,14 @@ function Scene({
           const pz = s.pos.z + _vCamDir.z * 4.6;
           if (s.comboStep === 1) {
             spawnRing(px, tipY, pz, 6.4, '#ffffff', 0.24, 0, s.camYaw);
+            spawnSlash(tipX, tipY, tipZ, _vCamDir.x * 24, _vCamDir.y * 8, _vCamDir.z * 24, s.camYaw, s.camPitch, 0.35, 4.6, '#fef08a', 0.22);
           } else if (s.comboStep === 2) {
             spawnRing(px, tipY, pz, 9.2, '#fef08a', 0.28, 0, s.camYaw);
+            spawnSlash(tipX, tipY, tipZ, _vCamDir.x * 26, _vCamDir.y * 8, _vCamDir.z * 26, s.camYaw, s.camPitch, -0.45, 5.8, '#fbbf24', 0.24);
             spawnSparks(px, tipY, pz, 14, '#fef08a', 38, 3.2);
           } else if (isHit3) {
             spawnMultiRingShockwave(px, tipY, pz, 10.0, '#ffffff');
+            spawnSlash(px, tipY, pz, _vCamDir.x * 28, _vCamDir.y * 8, _vCamDir.z * 28, s.camYaw, s.camPitch, 0.16, 7.2, '#ffffff', 0.26);
             destruction.spawnSkidMark(px, pz, s.camYaw, 6.5);
             if (isAwakened) {
               destruction.spawnRoadCrater(px, pz, 4.8, 'crater', 8);
@@ -10002,6 +10772,9 @@ function Scene({
             // Hit 4: Wide conical air-cannon gust visibly pushing nearby cars & settled rubble slabs sideways!
             s.coneBlastTimer = Math.max(s.coneBlastTimer, 0.28);
             spawnMultiRingShockwave(px, tipY, pz, 13.5, '#fbbf24');
+            spawnDome(px, tipY, pz, 7.6, '#fef08a', 0.32);
+            spawnSlash(px, tipY, pz, _vCamDir.x * 32, _vCamDir.y * 10, _vCamDir.z * 32, s.camYaw, s.camPitch, 0.55, 8.8, '#fef08a', 0.3);
+            spawnSlash(px, tipY, pz, _vCamDir.x * 32, _vCamDir.y * 10, _vCamDir.z * 32, s.camYaw, s.camPitch, -0.55, 8.4, '#ef4444', 0.28);
             destruction.spawnRoadCrater(px, pz, isAwakened ? 6.2 : 5.2, 'crater', 12);
             destruction.pushRubbleOutward(px + _vForward.x * 4, pz + _vForward.z * 4, 18, 24);
             for (let ci = 0; ci < carsRef.current.length; ci++) {
@@ -10069,6 +10842,28 @@ function Scene({
           gameAudio.playChiptuneExplosion();
           triggerRainPart(s.pos.x + _vCamDir.x * 24, s.pos.z + _vCamDir.z * 24, 52, 24, 1.45);
           triggerImpactLight(s.pos.x + _vCamDir.x * 12, s.pos.y + 3, s.pos.z + _vCamDir.z * 12, '#fef08a', 0.55);
+          const epicQ = computeEpicMoveChoreography('titan', 'specialQ', isAwakened);
+          s.fovKick = Math.max(s.fovKick, epicQ.fovKick);
+          s.hitstop = Math.max(s.hitstop, epicQ.hitstopSec);
+          impactText.spawn(epicQ.impactWord, s.pos.x + _vCamDir.x * 10, s.pos.y + 3.4, s.pos.z + _vCamDir.z * 10, 6.4);
+          spawnDome(s.pos.x + _vCamDir.x * 14, s.pos.y + 1.8, s.pos.z + _vCamDir.z * 14, epicQ.domeRadius, '#fef08a', 0.48);
+          for (let li = 0; li < epicQ.lightningForks; li++) {
+            const ang = (li / epicQ.lightningForks) * Math.PI * 2;
+            const lx = s.pos.x + _vCamDir.x * (16 + li * 7) + Math.cos(ang) * 7;
+            const lz = s.pos.z + _vCamDir.z * (16 + li * 7) + Math.sin(ang) * 7;
+            lightningPool.spawnBolt(
+              s.pos.x + _vCamDir.x * 2,
+              s.pos.y + 1.6,
+              s.pos.z + _vCamDir.z * 2,
+              lx,
+              s.pos.y + 1.2 + (li % 2) * 3.5,
+              lz,
+              li % 2 === 0 ? epicQ.primaryColor : epicQ.secondaryColor,
+              0.24,
+              0.3,
+              1.6,
+            );
+          }
           for (let step = 10; step <= 118; step += 12) {
             const bx = THREE.MathUtils.clamp(s.pos.x + _vCamDir.x * step, -172, 172);
             const by = Math.max(1.2, s.pos.y + 1.5 + _vCamDir.y * step * 0.25);
@@ -10114,7 +10909,9 @@ function Scene({
             const px = s.pos.x + _vCamDir.x * 4.5;
             const pz = s.pos.z + _vCamDir.z * 4.5;
             triggerImpactLight(px, my, pz, '#38bdf8', 0.28);
-            lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.6, s.pos.z, px, my, pz, '#fde047', 0.18, 0.2, 0.9);
+            lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.6, s.pos.z, px, my, pz, '#fde047', 0.18, 0.22, 0.95);
+            spawnDome(px, my, pz, 6.8, '#38bdf8', 0.3);
+            spawnSlash(px, my, pz, _vCamDir.x * 28, _vCamDir.y * 12, _vCamDir.z * 28, s.camYaw, s.camPitch, -0.22, 8.2, '#fde047', 0.28);
             spawnMultiRingShockwave(px, my, pz, 12.5, '#fde047');
             spawnSparks(px, my, pz, 18, '#38bdf8', 42, 3.4);
             impactText.spawn('BOOM!', px, my + 1.4, pz, 5.2);
@@ -10133,27 +10930,66 @@ function Scene({
             spawnProjectile(true, 'plasma', bx, my, bz, _vCamDir.x * 68, _vCamDir.y * 68, _vCamDir.z * 68, 0.72, 38, 18, 1.5, '#fef08a');
           }
         } else if (s.atkAnimId === 'solaris_e') {
+          const epicE = computeEpicMoveChoreography('solaris', 'skillE', isAwakened);
           s.cometDashTimer = 0.5;
           s.solarisCometHitDone = false;
-          s.fovKick = 9;
+          s.fovKick = Math.max(s.fovKick, epicE.fovKick);
           gameAudio.playRetroJump();
           gameAudio.playAwakeningRoar();
-          triggerImpactLight(s.pos.x, s.pos.y + 1.4, s.pos.z, '#fde047', 0.3);
-          spawnRing(s.pos.x, s.pos.y + 1.2, s.pos.z, 7.2, '#fde047', 0.34, 0, s.camYaw);
+          triggerImpactLight(s.pos.x, s.pos.y + 1.4, s.pos.z, '#fde047', 0.36);
+          spawnMultiRingShockwave(s.pos.x, s.pos.y + 1.2, s.pos.z, 8.6, '#fde047');
+          spawnDome(s.pos.x, s.pos.y + 1.2, s.pos.z, 5.2, '#38bdf8', 0.28);
+          for (let li = 0; li < epicE.lightningForks; li++) {
+            const ang = (li / epicE.lightningForks) * Math.PI * 2;
+            lightningPool.spawnBolt(
+              s.pos.x,
+              s.pos.y + 1.6,
+              s.pos.z,
+              s.pos.x + Math.cos(ang) * 6.5,
+              s.pos.y + 0.4,
+              s.pos.z + Math.sin(ang) * 6.5,
+              li % 2 === 0 ? '#fde047' : '#38bdf8',
+              0.2,
+              0.24,
+              1.1,
+            );
+          }
         } else if (s.atkAnimId === 'solaris_q') {
+          const epicQ = computeEpicMoveChoreography('solaris', 'specialQ', isAwakened);
           s.vel.x -= _vForward.x * 8;
           s.vel.z -= _vForward.z * 8;
-          s.beamTimer = 1.2;
+          s.beamTimer = 1.25;
           s.beamDir.copy(_vCamDir);
-          s.impactFlash = 0.88;
-          s.hitstop = 0.055;
-          s.fovKick = isAwakened ? 16 : 12;
-          s.shake = isAwakened ? 1.35 : 0.9;
+          s.impactFlash = 0.92;
+          s.hitstop = Math.max(s.hitstop, epicQ.hitstopSec);
+          s.fovKick = Math.max(s.fovKick, epicQ.fovKick);
+          s.shake = isAwakened ? 1.45 : 1.0;
           gameAudio.playDramaticBeamBlast();
           gameAudio.playArcadeLaser();
-          triggerImpactLight(s.pos.x + s.beamDir.x * 5, s.pos.y + 1.6, s.pos.z + s.beamDir.z * 5, '#38bdf8', 0.55);
-          spawnSparks(s.pos.x + s.beamDir.x * 2, s.pos.y + 1.5, s.pos.z + s.beamDir.z * 2, 18, '#7dd3fc', 44, 3.8);
-          spawnDome(s.pos.x + s.beamDir.x * 3, s.pos.y + 1.5, s.pos.z + s.beamDir.z * 3, 7.0, '#38bdf8', 0.4);
+          const mx = s.pos.x + s.beamDir.x * 4;
+          const my = s.pos.y + 1.6;
+          const mz = s.pos.z + s.beamDir.z * 4;
+          triggerImpactLight(mx, my, mz, '#38bdf8', 0.65);
+          spawnSparks(mx, my, mz, 24, '#7dd3fc', 48, 4.0);
+          spawnDome(mx, my, mz, epicQ.domeRadius * 0.8, '#38bdf8', 0.45);
+          spawnMultiRingShockwave(mx, my, mz, 13.5, '#7dd3fc');
+          impactText.spawn(epicQ.impactWord, mx + s.beamDir.x * 6, my + 2.2, mz + s.beamDir.z * 6, 6.2);
+          for (let li = 0; li < epicQ.lightningForks; li++) {
+            const ang = (li / epicQ.lightningForks) * Math.PI * 2;
+            const dist = 16 + li * 8;
+            lightningPool.spawnBolt(
+              mx,
+              my,
+              mz,
+              s.pos.x + s.beamDir.x * dist + Math.cos(ang) * 4.5,
+              my + s.beamDir.y * dist + Math.sin(ang) * 3.2,
+              s.pos.z + s.beamDir.z * dist + Math.sin(ang) * 4.5,
+              li % 2 === 0 ? '#38bdf8' : '#fde047',
+              0.24,
+              0.32,
+              1.3,
+            );
+          }
         } else if (s.atkAnimId === 'kaze_lmb') {
           // KAZE 4-HIT SHARD FAN COMBO:
           // Hits 1–2: Fast agile palm strike & spinning heel kick with cyan-and-orange arc trails & 25ms hit-stop
@@ -10195,6 +11031,9 @@ function Scene({
             const px = s.pos.x + _vCamDir.x * 4.2;
             const pz = s.pos.z + _vCamDir.z * 4.2;
             triggerImpactLight(px, sy, pz, '#22d3ee', 0.3);
+            spawnDome(px, sy, pz, 7.2, '#22d3ee', 0.32);
+            spawnSlash(px, sy, pz, _vCamDir.x * 28, _vCamDir.y * 12, _vCamDir.z * 28, s.camYaw, s.camPitch, 0.28, 7.8, '#22d3ee', 0.28);
+            lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, px, sy, pz, '#22d3ee', 0.18, 0.22, 0.95);
             spawnMultiRingShockwave(px, sy, pz, 12.5, '#22d3ee');
             spawnSparks(px, sy, pz, 18, '#67e8f9', 42, 3.4);
             impactText.spawn('SHING!', px, sy + 1.3, pz, 5.2);
@@ -10231,20 +11070,47 @@ function Scene({
               dc.z = s.pos.z + _vRight.z * offsetSide + _vForward.z * 2;
               dc.rotY = s.camYaw;
               dc.life = 8;
+              lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.4, s.pos.z, dc.x, dc.y + 1.4, dc.z, '#fb923c', 0.16, 0.22, 0.9);
               placed++;
             }
           }
+          spawnDome(s.pos.x, s.pos.y + 1.2, s.pos.z, 6.4, '#22d3ee', 0.3);
+          impactText.spawn('CLONE RUSH!', s.pos.x, s.pos.y + 3.2, s.pos.z, 4.8);
         } else if (s.atkAnimId === 'kaze_q') {
-          s.hitstop = 0.055;
-          s.fovKick = 12;
-          s.shake = 0.65;
+          const epicQ = computeEpicMoveChoreography('kaze', 'specialQ', isAwakened);
+          s.hitstop = Math.max(s.hitstop, epicQ.hitstopSec);
+          s.fovKick = Math.max(s.fovKick, epicQ.fovKick);
+          s.shake = 0.85;
           // Phase C Cold Hold: Slide smoothly backward on one boot leaving glowing orange skid rings!
           s.kazeQSlideTimer = 0.4;
           s.kazeQSlideDirX = -_vForward.x;
           s.kazeQSlideDirZ = -_vForward.z;
           gameAudio.playHowlingWindVortex();
           gameAudio.playArcadeLaser();
-          spawnProjectile(true, 'vortex', s.pos.x + _vCamDir.x * 2.5, s.pos.y + 2.2, s.pos.z + _vCamDir.z * 2.5, _vCamDir.x * 34, _vCamDir.y * 34, _vCamDir.z * 34, 2.5, 250, 52, 2.2, '#22d3ee');
+          const kx = s.pos.x + _vCamDir.x * 2.5;
+          const ky = s.pos.y + 2.2;
+          const kz = s.pos.z + _vCamDir.z * 2.5;
+          spawnMultiRingShockwave(kx, ky, kz, 12.5, '#22d3ee');
+          spawnDome(kx, ky, kz, epicQ.domeRadius * 0.72, '#38bdf8', 0.38);
+          spawnSlash(kx, ky, kz, _vCamDir.x * 32, _vCamDir.y * 16, _vCamDir.z * 32, s.camYaw, s.camPitch, 0.18, 9.8, '#22d3ee', 0.34);
+          spawnSlash(kx, ky, kz, _vCamDir.x * 32, _vCamDir.y * 16, _vCamDir.z * 32, s.camYaw, s.camPitch, -0.52, 8.8, '#fb923c', 0.32);
+          impactText.spawn(epicQ.impactWord, kx + _vCamDir.x * 4, ky + 1.8, kz + _vCamDir.z * 4, 6.0);
+          for (let li = 0; li < epicQ.lightningForks; li++) {
+            const ang = (li / epicQ.lightningForks) * Math.PI * 2;
+            lightningPool.spawnBolt(
+              kx,
+              ky,
+              kz,
+              kx + Math.cos(ang) * 7.5,
+              ky + (li % 2 === 0 ? 3.2 : -1.4),
+              kz + Math.sin(ang) * 7.5,
+              li % 2 === 0 ? '#22d3ee' : '#fb923c',
+              0.2,
+              0.28,
+              1.2,
+            );
+          }
+          spawnProjectile(true, 'vortex', kx, ky, kz, _vCamDir.x * 34, _vCamDir.y * 34, _vCamDir.z * 34, 2.75, 250, 52, 2.2, '#22d3ee');
         } else if (s.atkAnimId === 'vector_lmb') {
           // VECTOR 4-HIT ELASTIC RECOIL STRIKE:
           // Hit 1: 6x coiled piston right straight + crisp white air-rings + 25ms hit-stop
@@ -10266,6 +11132,8 @@ function Scene({
             gameAudio.playTitanHeavyImpact(1.25);
             triggerDirectionalShake(0.95, _vForward.x, 0.78, s.pos.x, s.pos.z, _vForward.x, _vForward.z);
             s.fovKick = Math.max(s.fovKick, 9.5);
+            spawnDome(fx + _vCamDir.x * 3.5, fy, fz + _vCamDir.z * 3.5, 7.4, '#ff2e4c', 0.32);
+            spawnSlash(fx + _vCamDir.x * 2.5, fy, fz + _vCamDir.z * 2.5, _vCamDir.x * 30, _vCamDir.y * 10, _vCamDir.z * 30, s.camYaw, s.camPitch, -0.18, 9.2, '#f97316', 0.28);
             for (let d = 4; d <= 18; d += 4.5) {
               const hx = s.pos.x + _vCamDir.x * d;
               const hy = s.pos.y + 1.4 + _vCamDir.y * d;
@@ -10273,7 +11141,7 @@ function Scene({
               spawnRing(hx, hy, hz, 8.5 + d * 0.2, '#ffffff', 0.28, 0, s.camYaw);
               if (applyPlayerBlast(hx, hy, hz, giantR + 2.2, giantDmg * 1.15, 76, '#ffffff', 12, true, true)) {
                 impactText.spawn('SMASH!', hx, hy + 1.4, hz, 5.4);
-                lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, hx, hy, hz, '#ff2e4c', 0.2, 0.22, 1.0);
+                lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, hx, hy, hz, '#ff2e4c', 0.2, 0.24, 1.1);
                 destruction.spawnRainSteam(hx, hy, hz, 4, 1.6);
                 spawnMultiRingShockwave(hx, hy, hz, 13.5, '#ffffff');
                 triggerImpactFrame(0.055, false, 0.07);
@@ -10391,6 +11259,8 @@ function Scene({
             gameAudio.playStasisBarrier();
             triggerDirectionalShake(0.92, _vForward.x, 0.78, s.pos.x, s.pos.z, _vForward.x, _vForward.z);
             s.fovKick = Math.max(s.fovKick, 9.0);
+            spawnDome(sx, sy, sz, 7.2, '#38f6ff', 0.32);
+            spawnSlash(sx, sy, sz, _vCamDir.x * 28, _vCamDir.y * 12, _vCamDir.z * 28, s.camYaw, s.camPitch, 0.42, 8.4, '#38f6ff', 0.28);
             spawnMultiRingShockwave(sx, sy, sz, 12.5, '#38f6ff');
             spawnRing(sx, sy, sz, 9.8, '#ffffff', 0.28, 0, s.camYaw);
             impactText.spawn('ZAP!', sx, sy + 1.3, sz, 5.2);
@@ -10415,8 +11285,26 @@ function Scene({
           s.blueVortexLifted = false;
           gameAudio.playStasisBarrier();
           gameAudio.playAwakeningHum();
-          triggerImpactLight(s.blueVortexX, vy, s.blueVortexZ, '#00bfff', 0.45);
-          spawnRing(s.blueVortexX, vy, s.blueVortexZ, 14, '#00bfff', 0.42);
+          const epicE = computeEpicMoveChoreography('aether', 'skillE', isAwakened);
+          triggerImpactLight(s.blueVortexX, vy, s.blueVortexZ, '#00bfff', 0.55);
+          spawnMultiRingShockwave(s.blueVortexX, vy, s.blueVortexZ, 15, '#00bfff');
+          spawnDome(s.blueVortexX, vy, s.blueVortexZ, epicE.domeRadius, '#38bdf8', 0.36);
+          impactText.spawn(epicE.impactWord, s.blueVortexX, vy + 2.6, s.blueVortexZ, 5.4);
+          for (let li = 0; li < epicE.lightningForks; li++) {
+            const ang = (li / epicE.lightningForks) * Math.PI * 2;
+            lightningPool.spawnBolt(
+              s.blueVortexX + Math.cos(ang) * 9,
+              vy + 3.5,
+              s.blueVortexZ + Math.sin(ang) * 9,
+              s.blueVortexX,
+              vy,
+              s.blueVortexZ,
+              '#38bdf8',
+              0.2,
+              0.28,
+              1.1,
+            );
+          }
         } else if (s.atkAnimId === 'aether_rmb') {
           // AETHER-SIX RMB: Crimson Repulse — dense pinpoint crimson force orb with 75ms hit-stop & massive building-breaching knockback!
           gameAudio.playArcadeLaser();
@@ -10424,8 +11312,11 @@ function Scene({
           const rx = s.pos.x + _vCamDir.x * 2.0;
           const ry = s.pos.y + 1.5;
           const rz = s.pos.z + _vCamDir.z * 2.0;
-          triggerImpactLight(rx, ry, rz, '#ff2a4b', 0.24);
-          spawnRing(rx, ry, rz, 4.8, '#ff2a4b', 0.24, 0, s.camYaw);
+          triggerImpactLight(rx, ry, rz, '#ff2a4b', 0.28);
+          spawnDome(rx, ry, rz, 5.2, '#ff2a4b', 0.26);
+          spawnRing(rx, ry, rz, 5.4, '#ff2a4b', 0.24, 0, s.camYaw);
+          spawnSparks(rx, ry, rz, 12, '#ff2a4b', 38, 2.8);
+          lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, rx + _vCamDir.x * 6, ry, rz + _vCamDir.z * 6, '#ff2a4b', 0.18, 0.24, 1.1);
           spawnProjectile(
             true,
             'crimsonRepulse',
@@ -10442,20 +11333,41 @@ function Scene({
             '#ff2a4b',
           );
         } else if (s.atkAnimId === 'aether_q') {
-          // AETHER-SIX Q: Prism Convergence — blinding violet flash + colossal 6-unit (1.5x Awakened!) purple sphere erasing props & collapsing buildings!
-          s.impactFlash = 0.94;
-          s.hitstop = 0.065;
-          s.fovKick = 14;
-          s.shake = 1.05;
+          // AETHER-SIX Q: Hollow Purple — Lapse Blue + Reversal Red convergence erupting into colossal dimensional void sphere!
+          const epicQ = computeEpicMoveChoreography('aether', 'specialQ', isAwakened);
+          s.impactFlash = 0.96;
+          s.hitstop = Math.max(s.hitstop, epicQ.hitstopSec);
+          s.fovKick = Math.max(s.fovKick, epicQ.fovKick);
+          s.shake = 1.2;
           gameAudio.playDramaticBassDrop();
           gameAudio.playCosmicDomeExpand();
           gameAudio.playArcadeLaser();
           const px = s.pos.x + _vCamDir.x * 3.8;
           const py = Math.max(2.6, s.pos.y + 2.2);
           const pz = s.pos.z + _vCamDir.z * 3.8;
-          triggerImpactLight(px, py, pz, '#c084fc', 0.72);
-          spawnMultiRingShockwave(px, py, pz, 18, '#c084fc');
-          const sphereRadius = isAwakened ? 4.5 : 3.0; // 6-unit diameter (9-unit = 1.5x during R Awakening!)
+          triggerImpactLight(px, py, pz, '#c084fc', 0.8);
+          spawnMultiRingShockwave(px, py, pz, 20, '#c084fc');
+          spawnDome(px, py, pz, epicQ.domeRadius, '#a855f7', 0.46);
+          impactText.spawn(epicQ.impactWord, px + _vCamDir.x * 4, py + 2.4, pz + _vCamDir.z * 4, 6.4);
+          // Converging Lapse Blue + Reversal Red arcs fusing into Hollow Purple!
+          lightningPool.spawnBolt(px - _vRight.x * 6.5, py + 2.2, pz - _vRight.z * 6.5, px, py, pz, '#38bdf8', 0.26, 0.34, 1.4);
+          lightningPool.spawnBolt(px + _vRight.x * 6.5, py + 2.2, pz + _vRight.z * 6.5, px, py, pz, '#ff2a4b', 0.26, 0.34, 1.4);
+          for (let li = 0; li < epicQ.lightningForks; li++) {
+            const ang = (li / epicQ.lightningForks) * Math.PI * 2;
+            lightningPool.spawnBolt(
+              px,
+              py,
+              pz,
+              px + Math.cos(ang) * 9.5 + _vCamDir.x * 8,
+              py + (li % 2 === 0 ? 4.2 : -1.5),
+              pz + Math.sin(ang) * 9.5 + _vCamDir.z * 8,
+              li % 2 === 0 ? '#c084fc' : '#e0f2fe',
+              0.22,
+              0.3,
+              1.4,
+            );
+          }
+          const sphereRadius = isAwakened ? 4.8 : 3.3; // Colossal dimensional purple sphere!
           spawnProjectile(
             true,
             'violetSphere',
@@ -10563,14 +11475,17 @@ function Scene({
           s.fovKick = 11;
           gameAudio.playSwordClash();
           gameAudio.playTeleportChirp();
-          // Leave huge glowing emerald X-arc suspended mid-air behind him to detonate 0.3s later!
+          // Leave huge glowing emerald X-arc + crossed emerald/amethyst slashes suspended mid-air behind him!
           s.kensaiXArcActive = true;
           s.kensaiXArcX = xArcX;
           s.kensaiXArcY = xArcY;
           s.kensaiXArcZ = xArcZ;
           s.kensaiXArcYaw = Math.atan2(-dashDirX, -dashDirZ);
           s.kensaiXArcTimer = 0.3;
-          spawnSparks(xArcX, xArcY, xArcZ, 14, '#00ff88', 34, 3.2);
+          spawnSlash(xArcX, xArcY, xArcZ, 0, 0, 0, s.kensaiXArcYaw, 0, 0.72, 11.5, '#00ff88', 0.34);
+          spawnSlash(xArcX, xArcY, xArcZ, 0, 0, 0, s.kensaiXArcYaw, 0, -0.72, 11.5, '#a855f7', 0.34);
+          lightningPool.spawnBolt(startX, s.pos.y + 1.5, startZ, destX, s.pos.y + 1.5, destZ, '#00ff88', 0.22, 0.28, 1.2);
+          spawnSparks(xArcX, xArcY, xArcZ, 18, '#00ff88', 38, 3.4);
           applyPlayerBlast(xArcX, xArcY, xArcZ, 8.5, 44, 10, '#00ff88', 8);
         } else if (s.atkAnimId === 'kensai_rmb') {
           // KENSAI RMB: Gale Crescents — 360-deg spin launching 3 curved neon-green wind-arc projectiles!
@@ -10579,12 +11494,27 @@ function Scene({
           const ox = s.pos.x + _vCamDir.x * 2.2;
           const oy = s.pos.y + 1.5;
           const oz = s.pos.z + _vCamDir.z * 2.2;
-          triggerImpactLight(ox, oy, oz, '#10b981', 0.25);
+          triggerImpactLight(ox, oy, oz, '#10b981', 0.28);
+          let waveIdx = 0;
           for (const angOff of [-0.24, 0, 0.24]) {
             const c = Math.cos(angOff);
             const sn = Math.sin(angOff);
             const vx = (_vCamDir.x * c - _vCamDir.z * sn) * 56;
             const vz = (_vCamDir.x * sn + _vCamDir.z * c) * 56;
+            spawnSlash(
+              ox,
+              oy + (waveIdx - 1) * 0.22,
+              oz,
+              vx * 0.55,
+              _vCamDir.y * 16,
+              vz * 0.55,
+              s.camYaw + angOff,
+              s.camPitch,
+              angOff * 1.4,
+              7.2,
+              waveIdx === 1 ? '#00ff88' : '#a855f7',
+              0.3,
+            );
             spawnProjectile(
               true,
               'emeraldWave',
@@ -10600,26 +11530,63 @@ function Scene({
               1.45,
               '#10b981',
             );
+            waveIdx++;
           }
-          spawnRing(ox, oy, oz, 6.5, '#34d399', 0.25);
+          spawnRing(ox, oy, oz, 6.8, '#34d399', 0.26);
+          spawnSparks(ox, oy, oz, 14, '#00ff88', 40, 2.8);
         } else if (s.atkAnimId === 'kensai_q') {
-          // KENSAI Q: Emerald Wyrm Surge — leaps forward unleashing a huge spiraling emerald wave scorching the road!
+          // KENSAI Q: King of Hell Dragon Twister — soaring emerald-and-amethyst tempest slashes + Conqueror lightning!
+          const epicQ = computeEpicMoveChoreography('kensai', 'specialQ', isAwakened);
           s.vel.x += _vForward.x * 28;
           s.vel.z += _vForward.z * 28;
           s.vel.y = Math.max(s.vel.y, 11);
           s.grounded = false;
-          s.impactFlash = 0.9;
-          s.chromaticFlash = 0.09;
-          s.hitstop = 0.055;
-          s.fovKick = 14;
-          s.shake = 1.05;
+          s.impactFlash = 0.94;
+          s.chromaticFlash = 0.095;
+          s.hitstop = Math.max(s.hitstop, epicQ.hitstopSec);
+          s.fovKick = Math.max(s.fovKick, epicQ.fovKick);
+          s.shake = 1.2;
           gameAudio.playEmeraldWaveRoar();
           gameAudio.playDramaticBassDrop();
           const qx = s.pos.x + _vCamDir.x * 4.0;
           const qy = Math.max(2.4, s.pos.y + 2.0);
           const qz = s.pos.z + _vCamDir.z * 4.0;
-          triggerImpactLight(qx, qy, qz, '#10b981', 0.72);
-          spawnMultiRingShockwave(qx, qy, qz, 18, '#10b981');
+          triggerImpactLight(qx, qy, qz, '#00ff88', 0.8);
+          spawnMultiRingShockwave(qx, qy, qz, 20, '#00ff88');
+          spawnDome(qx, qy, qz, epicQ.domeRadius, '#10b981', 0.44);
+          impactText.spawn(epicQ.impactWord, qx + _vCamDir.x * 4, qy + 2.4, qz + _vCamDir.z * 4, 6.4);
+          for (let si = 0; si < epicQ.slashCount; si++) {
+            const roll = (si % 2 === 0 ? 1 : -1) * (0.35 + si * 0.2);
+            spawnSlash(
+              qx,
+              qy + si * 0.65,
+              qz,
+              _vCamDir.x * 34,
+              _vCamDir.y * 16,
+              _vCamDir.z * 34,
+              s.camYaw + (si - 1.5) * 0.14,
+              s.camPitch,
+              roll,
+              11.5 + si * 1.1,
+              si % 2 === 0 ? '#00ff88' : '#a855f7',
+              0.38,
+            );
+          }
+          for (let li = 0; li < epicQ.lightningForks; li++) {
+            const ang = (li / epicQ.lightningForks) * Math.PI * 2;
+            lightningPool.spawnBolt(
+              qx + Math.cos(ang) * 4.5,
+              qy + 11,
+              qz + Math.sin(ang) * 4.5,
+              qx + Math.cos(ang) * 6.5,
+              0.4,
+              qz + Math.sin(ang) * 6.5,
+              li % 2 === 0 ? '#00ff88' : '#a855f7',
+              0.24,
+              0.32,
+              1.4,
+            );
+          }
           destruction.spawnEmbers(qx, qy, qz, 24, '#991b1b', 34);
           spawnProjectile(
             true,
@@ -10630,7 +11597,7 @@ function Scene({
             _vCamDir.x * 46,
             _vCamDir.y * 18,
             _vCamDir.z * 46,
-            isAwakened ? 4.2 : 3.4,
+            isAwakened ? 4.5 : 3.6,
             265,
             64,
             2.3,
@@ -10805,12 +11772,15 @@ function Scene({
           const px = s.pos.x + _vCamDir.x * 5.8;
           const py = s.pos.y + 1.45;
           const pz = s.pos.z + _vCamDir.z * 5.8;
-          triggerImpactLight(px, py, pz, '#ffffff', 0.32);
-          spawnMultiRingShockwave(px, py, pz, 15, '#ffffff');
-          spawnSparks(px, py, pz, 16, '#fef08a', 48, 4.2);
+          triggerImpactLight(px, py, pz, '#ffffff', 0.36);
+          spawnMultiRingShockwave(px, py, pz, 16, '#fef08a');
+          spawnDome(px, py, pz, 8.8, '#fef08a', 0.36);
+          lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, px + _vRight.x * 4, py + 2.5, pz + _vRight.z * 4, '#fef08a', 0.2, 0.24, 1.2);
+          lightningPool.spawnBolt(s.pos.x, s.pos.y + 1.5, s.pos.z, px - _vRight.x * 4, py + 2.5, pz - _vRight.z * 4, '#ef4444', 0.2, 0.24, 1.2);
+          spawnSparks(px, py, pz, 18, '#fef08a', 48, 4.2);
           destruction.spawnEmbers(px, py, pz, 12, '#ff6b1a', 32);
           destruction.spawnDustCloud(s.pos.x, s.pos.y + 0.3, s.pos.z, 5, 1.6, '#cbd5e1');
-          impactText.spawn('BOOM!', px, py + 1.5, pz, 5.4);
+          impactText.spawn('BARRAGE!', px, py + 1.6, pz, 5.8);
           if (applyPlayerBlast(px, py, pz, 11.5, 68, 78, '#ffffff', 8, true, true)) {
             triggerImpactFrame(0.055, false, 0.075);
           }
@@ -10824,6 +11794,22 @@ function Scene({
           const pz = s.pos.z + _vCamDir.z * dist;
           triggerImpactLight(px, py, pz, '#ffffff', 0.16);
           spawnRing(px, py, pz, 8.6, '#ffffff', 0.24, 0, s.camYaw);
+          if (s.flurryRemaining % 2 === 0) {
+            spawnSlash(
+              px,
+              py + (Math.random() - 0.5) * 0.9,
+              pz,
+              _vCamDir.x * 26,
+              _vCamDir.y * 8,
+              _vCamDir.z * 26,
+              s.camYaw,
+              s.camPitch,
+              (s.flurryRemaining % 4 === 0 ? 1 : -1) * 0.68,
+              6.4,
+              '#fef08a',
+              0.22,
+            );
+          }
           spawnSparks(px, py, pz, 7, s.flurryRemaining % 2 === 0 ? '#ffffff' : '#f97316', 44, 3.8);
           // Continuous hail of bouncing orange-white sparks across the villain!
           destruction.spawnEmbers(px, py, pz, 5, '#fb923c', 26);
@@ -10855,6 +11841,21 @@ function Scene({
         triggerImpactLight(hx, hy, hz, hotCrimson ? '#ef4444' : '#f97316', 0.15);
         spawnRing(hx, hy, hz, spreadR * 0.78, hotCrimson ? '#ef4444' : '#fb923c', 0.24, 0, s.camYaw);
         spawnSparks(hx, hy, hz, 8, hotCrimson ? '#ff2a4a' : '#fef08a', 42, 3.2);
+        if (s.pistonRemaining % 3 === 0) {
+          // Conqueror's Haki crimson-black lightning crackling across Luffy's Gatling barrage!
+          lightningPool.spawnBolt(
+            s.pos.x,
+            s.pos.y + 1.5,
+            s.pos.z,
+            hx + (Math.random() - 0.5) * 4,
+            hy + (Math.random() - 0.5) * 2,
+            hz + (Math.random() - 0.5) * 4,
+            s.pistonRemaining % 2 === 0 ? '#ff1e42' : '#f97316',
+            0.18,
+            0.22,
+            1.0,
+          );
+        }
         destruction.spawnEmbers(hx, hy, hz, 6, hotCrimson ? '#dc2626' : '#f97316', 24);
         applyPlayerBlast(hx, hy, hz, spreadR, 28, 22, hotCrimson ? '#ef4444' : '#fb7185', 4);
       }
@@ -11122,8 +12123,25 @@ function Scene({
         );
       }
       destruction.spawnDustCloud(s.pos.x, 1.0, s.pos.z, 14, 2.6, '#1e293b');
-      destruction.spawnEmbers(s.pos.x, 1.0, s.pos.z, 28, '#ff5514', 32);
-      spawnMultiRingShockwave(s.pos.x, s.pos.y + 0.8, s.pos.z, 26, '#fb7185');
+      destruction.spawnEmbers(s.pos.x, 1.0, s.pos.z, 32, '#ff5514', 36);
+      spawnMultiRingShockwave(s.pos.x, s.pos.y + 0.8, s.pos.z, 28, '#fb7185');
+      spawnDome(s.pos.x, s.pos.y + 0.6, s.pos.z, isAwakened ? 18 : 13.5, '#ff4500', 0.52);
+      impactText.spawn('RED ROC!', s.pos.x, s.pos.y + 3.6, s.pos.z, 6.4);
+      for (let li = 0; li < 4; li++) {
+        const ang = (li / 4) * Math.PI * 2 + 0.4;
+        lightningPool.spawnBolt(
+          s.pos.x + Math.cos(ang) * 7.5,
+          s.pos.y + 14,
+          s.pos.z + Math.sin(ang) * 7.5,
+          s.pos.x + Math.cos(ang) * 2.5,
+          s.pos.y + 0.4,
+          s.pos.z + Math.sin(ang) * 2.5,
+          li % 2 === 0 ? '#ff1e42' : '#f97316',
+          0.26,
+          0.34,
+          1.5,
+        );
+      }
       s.lastHitWasQ = true;
       applyPlayerBlast(s.pos.x, s.pos.y + 1.0, s.pos.z, 24, 255, 62, '#f97316', 0, true, true);
       s.lastHitWasQ = false;
@@ -11250,16 +12268,25 @@ function Scene({
     if (coneBlastRef.current) {
       if (s.coneBlastTimer > 0) {
         s.coneBlastTimer = Math.max(0, s.coneBlastTimer - dt);
-        const prog = 1 - s.coneBlastTimer / 0.85;
+        const fade = THREE.MathUtils.clamp(s.coneBlastTimer / 0.42, 0, 1);
+        const prog = 1 - fade;
         coneBlastRef.current.visible = true;
         coneBlastRef.current.position.set(
-          s.pos.x + _vCamDir.x * (6 + prog * 26),
-          s.pos.y + 1.8 + _vCamDir.y * (prog * 10),
-          s.pos.z + _vCamDir.z * (6 + prog * 26),
+          s.pos.x + _vCamDir.x * (7.5 + prog * 18),
+          s.pos.y + 1.65 + _vCamDir.y * (prog * 6),
+          s.pos.z + _vCamDir.z * (7.5 + prog * 18),
         );
-        coneBlastRef.current.rotation.set(0, s.camYaw, nowSec * 9);
-        const sc = 0.9 + prog * 3.1;
-        coneBlastRef.current.scale.set(sc, sc, 1.1 + prog * 2.4);
+        coneBlastRef.current.rotation.set(0, s.camYaw, nowSec * 10);
+        const sc = 0.72 + prog * 1.45;
+        coneBlastRef.current.scale.set(sc, sc, 0.95 + prog * 1.55);
+        const innerCone = coneBlastRef.current.children[0] as THREE.Mesh | undefined;
+        const outerCone = coneBlastRef.current.children[1] as THREE.Mesh | undefined;
+        if (innerCone && innerCone.material) {
+          (innerCone.material as THREE.MeshBasicMaterial).opacity = fade * 0.48;
+        }
+        if (outerCone && outerCone.material) {
+          (outerCone.material as THREE.MeshBasicMaterial).opacity = fade * 0.3;
+        }
       } else {
         coneBlastRef.current.visible = false;
       }
@@ -11401,11 +12428,17 @@ function Scene({
         const flankPrefR =
           v.kind === 'voidOverlord'
             ? 20
-            : v.kind === 'titanMech'
-              ? 16
-              : v.kind === 'cyberSamurai'
-                ? 11
-                : 4.4;
+            : v.kind === 'frostSovereign'
+              ? 18
+              : v.kind === 'titanMech'
+                ? 16
+                : v.kind === 'cyberSamurai'
+                  ? 11
+                  : v.kind === 'stormPhantom'
+                    ? 8.5
+                    : v.kind === 'magmaBerserker'
+                      ? 5.5
+                      : 4.4;
         const flankX =
           aliveTotal > 1 ? bTargetX + Math.cos(flankAng) * flankPrefR : bTargetX;
         const flankZ =
@@ -12087,6 +13120,233 @@ function Scene({
                 }
               }
             }
+          } else if (v.kind === 'stormPhantom') {
+            // VOLTUS ("Storm Phantom") — Hyper-Agile Zig-Zag Lightning Assassin!
+            const strafeSign = Math.sin(nowSec * 2.6 + vi) >= 0 ? 1 : -1;
+            const tanX = -dirZ * strafeSign;
+            const tanZ = dirX * strafeSign;
+            const approachSpd = hDist > 7.5 ? 17.5 * spdMult : 8.5 * spdMult;
+            const strafeSpd = (v.phase2 ? 12.5 : 9.0) * spdMult;
+            v.vx = THREE.MathUtils.lerp(v.vx, dirX * approachSpd + tanX * strafeSpd, Math.min(1, dt * 6.5));
+            v.vz = THREE.MathUtils.lerp(v.vz, dirZ * approachSpd + tanZ * strafeSpd, Math.min(1, dt * 6.5));
+            v.actionCd -= dt * phase2Mult;
+            if (v.actionCd <= 0) {
+              const pick = v.comboCount % 3;
+              v.comboCount++;
+              if (pick === 0 && hDist < 28) {
+                // High-Voltage Lightning Blink Dash!
+                v.actionCd = 1.9 * waveCdScale;
+                vAnim.attackKind = 'dash';
+                vAnim.attackTimer = 0.44;
+                const oldX = v.x;
+                const oldY = v.y + 1.8;
+                const oldZ = v.z;
+                const blinkX = THREE.MathUtils.clamp(bTargetX + tanX * 4.5, -155, 155);
+                const blinkZ = THREE.MathUtils.clamp(bTargetZ + tanZ * 4.5, -155, 155);
+                v.x = blinkX;
+                v.z = blinkZ;
+                v.y = getGroundHeight(blinkX, blinkZ);
+                lightningPool.spawnBolt(oldX, oldY, oldZ, v.x, v.y + 1.8, v.z, '#22d3ee', 0.34, 0.36, 2.0);
+                spawnRing(v.x, v.y + 0.5, v.z, 6.5, '#06b6d4', 0.36);
+                gameAudio.playTeleportChirp();
+                if (Math.hypot(bTargetX - v.x, bTargetZ - v.z) < 6.8) {
+                  damagePlayer(15 * waveDmgScale, dirX * 14, 6, dirZ * 14, nowSec, vi, 'VOLT BLINK SLASH');
+                }
+              } else if (pick === 1 && hDist < 12) {
+                // Twin Plasma Claw Cross-Slash!
+                v.actionCd = 1.55 * waveCdScale;
+                vAnim.attackKind = v.comboCount % 2 === 0 ? 'swing1' : 'swing2';
+                vAnim.attackTimer = 0.42;
+                v.vx = dirX * 26;
+                v.vz = dirZ * 26;
+                spawnSlash(v.x + dirX * 1.8, v.y + 1.8, v.z + dirZ * 1.8, dirX * 14, 0, dirZ * 14, v.rotY, 0, 0.45, 4.6, '#22d3ee', 0.24);
+                gameAudio.playSwordClash();
+                if (hDist < 7.2) {
+                  damagePlayer(16 * waveDmgScale, dirX * 16, 7, dirZ * 16, nowSec, vi, 'PLASMA CLAW FLURRY');
+                }
+              } else {
+                // Thunderclap Sky Bolt!
+                v.actionCd = 2.35 * waveCdScale;
+                vAnim.attackKind = 'lightning';
+                vAnim.attackTimer = 0.52;
+                v.superArmor = true;
+                const tx = bTargetX;
+                const tz = bTargetZ;
+                const tf = getGroundHeight(tx, tz);
+                lightningPool.spawnBolt(tx, tf + 34, tz, tx, tf + 0.4, tz, '#67e8f9', 0.42, 0.48, 2.8);
+                spawnDome(tx, tf + 1.2, tz, 7.5, '#06b6d4', 0.4);
+                spawnRing(tx, tf + 0.25, tz, 9.5, '#22d3ee', 0.42);
+                gameAudio.playLightningStrike();
+                if (Math.hypot(s.pos.x - tx, s.pos.z - tz) < 6.2 && s.pos.y < tf + 10) {
+                  damagePlayer(19 * waveDmgScale, dirX * 12, 10, dirZ * 12, nowSec, vi, 'THUNDERCLAP BOLT');
+                }
+              }
+            }
+          } else if (v.kind === 'magmaBerserker') {
+            // IGNIS ("Magma Berserker") — Super-Armored Volcanic Hammer Juggernaut!
+            const walkSpd = (v.phase2 ? 12.2 : 9.4) * spdMult;
+            v.vx = THREE.MathUtils.lerp(v.vx, fDirX * walkSpd, Math.min(1, dt * 3.8));
+            v.vz = THREE.MathUtils.lerp(v.vz, fDirZ * walkSpd, Math.min(1, dt * 3.8));
+            v.actionCd -= dt * phase2Mult;
+            if (vAnim.attackTimer > 0.08) v.superArmor = true;
+            if (v.actionCd <= 0) {
+              const pick = v.comboCount % 3;
+              v.comboCount++;
+              if (pick === 0 && hDist < 15) {
+                // Volcanic Great-Hammer Earth Slam (fiery road crater + radial magma orbs!)
+                v.actionCd = 2.6 * waveCdScale;
+                vAnim.attackKind = 'slam';
+                vAnim.attackTimer = 0.62;
+                v.superArmor = true;
+                const sx = v.x + dirX * 2.8;
+                const sz = v.z + dirZ * 2.8;
+                const sf = getGroundHeight(sx, sz);
+                destruction.spawnRoadCrater(sx, sz, 6.4, 'fieryCrater', 10);
+                destruction.spawnEmbers(sx, sf + 0.8, sz, 18, '#f97316', 26);
+                spawnDome(sx, sf + 1.4, sz, 11, '#f97316', 0.46);
+                spawnRing(sx, sf + 0.3, sz, 14, '#fde047', 0.48);
+                gameAudio.playCraterRumble(1.1);
+                s.shake = Math.max(s.shake, 0.48);
+                for (let mi = -1; mi <= 1; mi++) {
+                  const ang = Math.atan2(dirX, dirZ) + mi * 0.42;
+                  spawnProjectile(
+                    false,
+                    'crimsonRepulse',
+                    sx,
+                    sf + 1.8,
+                    sz,
+                    Math.sin(ang) * 26,
+                    4.5,
+                    Math.cos(ang) * 26,
+                    1.05,
+                    15 * waveDmgScale,
+                    16,
+                    2.6,
+                    '#f97316',
+                  );
+                }
+                if (Math.hypot(s.pos.x - sx, s.pos.z - sz) < 9.5 && s.pos.y < sf + 4.5) {
+                  damagePlayer(22 * waveDmgScale, dirX * 22, 12, dirZ * 22, nowSec, vi, 'VOLCANIC SLAM');
+                }
+              } else if (pick === 1 && hDist < 26) {
+                // Inferno Lariat Bull-Charge!
+                v.actionCd = 2.2 * waveCdScale;
+                vAnim.attackKind = 'dash';
+                vAnim.attackTimer = 0.56;
+                v.superArmor = true;
+                v.vx = dirX * 34;
+                v.vz = dirZ * 34;
+                destruction.spawnEmbers(v.x, v.y + 1.8, v.z, 12, '#f97316', 22);
+                spawnRing(v.x, v.y + 1.8, v.z, 6.5, '#fb923c', 0.35, 0, v.rotY);
+                gameAudio.playMechHydraulicRoar();
+                if (hDist < 9.2) {
+                  damagePlayer(20 * waveDmgScale, dirX * 26, 10, dirZ * 26, nowSec, vi, 'INFERNO LARIAT');
+                }
+              } else {
+                // Molten Hammer Cleave & Magma Lob
+                v.actionCd = 2.1 * waveCdScale;
+                vAnim.attackKind = 'swing1';
+                vAnim.attackTimer = 0.48;
+                spawnSlash(v.x + dirX * 2.4, v.y + 2.2, v.z + dirZ * 2.4, dirX * 16, 0, dirZ * 16, v.rotY, 0, -0.35, 5.8, '#f97316', 0.28);
+                _vA.set(bTargetX - v.x, bTargetY + 1.2 - (v.y + 2.6), bTargetZ - v.z).normalize();
+                spawnProjectile(
+                  false,
+                  'crimsonRepulse',
+                  v.x + dirX * 1.5,
+                  v.y + 2.6,
+                  v.z + dirZ * 1.5,
+                  _vA.x * 32,
+                  _vA.y * 32,
+                  _vA.z * 32,
+                  1.25,
+                  17 * waveDmgScale,
+                  18,
+                  2.8,
+                  '#fb923c',
+                );
+                gameAudio.playSwordClash();
+              }
+            }
+          } else if (v.kind === 'frostSovereign') {
+            // KRYOS ("Frost Sovereign") — Levitating Glacial Monarch & Icicle Spear Barrage AI!
+            const curFloorY = getGroundHeight(v.x, v.z);
+            const rawAlt = Math.max(curFloorY + 4.4, bTargetY + 3.4) + Math.sin(nowSec * 2.1 + vi) * 0.9;
+            const cruiseAlt = THREE.MathUtils.clamp(rawAlt, curFloorY + 3.2, Math.max(curFloorY + 10.5, bTargetY + 4.8));
+            v.vy = THREE.MathUtils.lerp(v.vy, THREE.MathUtils.clamp((cruiseAlt - v.y) * 3.0, -10, 12), Math.min(1, dt * 4.8));
+
+            const orbitDir = Math.sin(nowSec * 0.42 + vi) >= 0 ? 1 : -1;
+            const tanX = -dirZ * orbitDir;
+            const tanZ = dirX * orbitDir;
+            const radialSpd = THREE.MathUtils.clamp((hDist - 17) * 0.85, -8, 12) * spdMult;
+            const orbitSpd = (v.phase2 ? 11.4 : 8.6) * spdMult;
+            v.vx = THREE.MathUtils.lerp(v.vx, dirX * radialSpd + tanX * orbitSpd, Math.min(1, dt * 3.4));
+            v.vz = THREE.MathUtils.lerp(v.vz, dirZ * radialSpd + tanZ * orbitSpd, Math.min(1, dt * 3.4));
+
+            // Blizzard Blink Reposition when cornered up close (< 7.5u)
+            if (hDist < 7.5 && v.vexusBlinkCd <= 0) {
+              v.vexusBlinkCd = 4.0 * waveCdScale;
+              spawnRing(v.x, v.y + 1.8, v.z, 5.4, '#38bdf8', 0.35, 0, v.rotY);
+              spawnSparks(v.x, v.y + 1.8, v.z, 12, '#bae6fd', 22, 2.0);
+              const blinkSide = Math.random() > 0.5 ? 1 : -1;
+              v.x = THREE.MathUtils.clamp(v.x + (-dirZ * blinkSide - dirX * 0.45) * 15, -152, 152);
+              v.z = THREE.MathUtils.clamp(v.z + (dirX * blinkSide - dirZ * 0.45) * 15, -152, 152);
+              v.y = getGroundHeight(v.x, v.z) + 5.2;
+              spawnRing(v.x, v.y + 1.8, v.z, 6.0, '#7dd3fc', 0.38, 0, v.rotY);
+              gameAudio.playTeleportChirp();
+            }
+
+            v.actionCd -= dt * phase2Mult;
+            if (v.actionCd <= 0) {
+              const pick = v.comboCount % 2;
+              v.comboCount++;
+              if (pick === 0) {
+                // 5-Spear Glacial Icicle Fan Barrage!
+                v.actionCd = 2.25 * waveCdScale;
+                vAnim.attackKind = 'voidBarrage';
+                vAnim.attackTimer = 0.48;
+                const rightX = Math.cos(v.rotY);
+                const rightZ = -Math.sin(v.rotY);
+                const count = v.phase2 ? 5 : 3;
+                const half = (count - 1) * 0.5;
+                for (let si = 0; si < count; si++) {
+                  const spread = (si - half) * 0.22;
+                  const ox = v.x + rightX * spread * 4.0;
+                  const oy = v.y + 2.4;
+                  const oz = v.z + rightZ * spread * 4.0;
+                  _vA.set(bTargetX - ox, bTargetY + 1.2 - oy, bTargetZ - oz).normalize();
+                  spawnProjectile(
+                    false,
+                    'voidOrb',
+                    ox,
+                    oy,
+                    oz,
+                    (_vA.x + rightX * spread * 0.35) * 33,
+                    _vA.y * 33,
+                    (_vA.z + rightZ * spread * 0.35) * 33,
+                    0.85,
+                    14 * waveDmgScale,
+                    14,
+                    2.8,
+                    '#38bdf8',
+                  );
+                }
+                gameAudio.playArcadeLaser();
+                triggerImpactLight(v.x, v.y + 2.4, v.z, '#38bdf8', 0.36);
+              } else {
+                // Absolute Zero Frost Nova!
+                v.actionCd = 2.85 * waveCdScale;
+                vAnim.attackKind = 'slam';
+                vAnim.attackTimer = 0.56;
+                v.superArmor = true;
+                spawnDome(v.x, v.y + 1.5, v.z, 13.5, '#38bdf8', 0.48);
+                spawnRing(v.x, v.y + 1.2, v.z, 15.5, '#bae6fd', 0.5);
+                spawnSparks(v.x, v.y + 1.6, v.z, 16, '#e0f2fe', 30, 2.6);
+                gameAudio.playCosmicDomeExpand();
+                if (Math.hypot(s.pos.x - v.x, s.pos.z - v.z) < 12.0 && Math.abs(s.pos.y - v.y) < 8.0) {
+                  damagePlayer(18 * waveDmgScale, dirX * 18, 9, dirZ * 18, nowSec, vi, 'ABSOLUTE ZERO NOVA');
+                }
+              }
+            }
           } else {
             // VEXUS ("Cosmic Overlord") — Regal Zero-Gravity Levitation & Cosmic Spell AI:
             // - Permanently levitates upright 3.0–12.0u above wet asphalt with tiny violet starlight motes drifting off boots
@@ -12295,10 +13555,13 @@ function Scene({
         }
 
         // Villain Physics Stabilization & Anti-Clump Separation
-        if (v.kind === 'voidOverlord') {
+        const isLevBoss = v.kind === 'voidOverlord' || v.kind === 'frostSovereign';
+        const isColossusBoss = v.kind === 'titanMech' || v.kind === 'magmaBerserker';
+        if (isLevBoss) {
           if (!canAct) {
             const holdFloor = getGroundHeight(v.x, v.z);
-            const holdAlt = holdFloor + 7.2 + Math.sin(nowSec * 2.4 + vi) * 1.0;
+            const holdAlt =
+              holdFloor + (v.kind === 'voidOverlord' ? 7.2 : 5.0) + Math.sin(nowSec * 2.4 + vi) * 1.0;
             if (v.stunTimer > 0 && v.vy < -8) {
               v.vy += getConfig('gravity') * 0.55 * dt;
             } else {
@@ -12359,11 +13622,11 @@ function Scene({
         const bCol = resolveBuildingCollision(
           _vA,
           _vB,
-          v.kind === 'titanMech' ? 2.4 : 1.9,
-          v.kind === 'titanMech' ? 5.6 : 4.5,
+          isColossusBoss ? 2.4 : 1.9,
+          isColossusBoss ? 5.6 : 4.5,
           prevBY,
         );
-        if (bCol.wallHit && preSpd > (v.kind === 'voidOverlord' ? 16 : 10)) {
+        if (bCol.wallHit && preSpd > (isLevBoss ? 16 : 10)) {
           if (bCol.hitBuildingIdx >= 0 && preSpd > 20) {
             // STRAIGHT-THROUGH-BUILDING BREACH PHYSICS (Entry Breach -> Hollow Interior Crash -> Far Wall Exit Blowout!)
             const hb = CITY_LAYOUT.buildings[bCol.hitBuildingIdx];
@@ -12427,14 +13690,14 @@ function Scene({
             _vB.z = bCol.wallNormalZ * 22;
             _vB.y = 8;
           }
-        } else if (bCol.wallHit && v.kind === 'voidOverlord') {
+        } else if (bCol.wallHit && isLevBoss) {
           _vB.x += bCol.wallNormalX * 8;
           _vB.z += bCol.wallNormalZ * 8;
           _vB.y = Math.max(_vB.y, 6);
         }
 
         const vDebrisPlat =
-          v.kind !== 'voidOverlord'
+          !isLevBoss
             ? debrisPhysics.resolvePlatformHeight(_vA.x, _vA.z, prevBY, _vA.y, _vB.y, 1.5)
             : {supported: false, surfaceY: 0};
         const vRawFloorY = getGroundHeight(_vA.x, _vA.z);
@@ -12447,7 +13710,7 @@ function Scene({
         v.vz = _vB.z;
         // Dark boot-skid marks & kicking concrete dust clouds when knocked-back villains slide fast across the road!
         if (
-          v.kind !== 'voidOverlord' &&
+          !isLevBoss &&
           v.y <= vFloorY + 0.25 &&
           preSpd > 14 &&
           Math.random() < dt * 10
@@ -12455,7 +13718,7 @@ function Scene({
           destruction.spawnSkidMark(v.x, v.z, Math.atan2(v.vx, v.vz), 4.4);
         }
 
-        if (v.kind === 'voidOverlord') {
+        if (isLevBoss) {
           // VEXUS permanently levitates upright 3.0 to 12.0+ units above wet asphalt with composed regal posture!
           const minFlightY = v.stunTimer > 0 && _vB.y < 0 ? vFloorY + 2.0 : vFloorY + 3.0;
           if (_vA.y <= minFlightY) {
@@ -12915,7 +14178,13 @@ function Scene({
                 ? 'CRIMSON TOWER CLEAVE'
                 : cand.kind === 'titanMech'
                   ? 'SKY-GRAB METEOR THROW'
-                  : 'VOID GRAVITY PINBALL';
+                  : cand.kind === 'stormPhantom'
+                    ? 'OVERDRIVE THUNDERCLAP'
+                    : cand.kind === 'magmaBerserker'
+                      ? 'VOLCANIC EARTHBREAKER'
+                      : cand.kind === 'frostSovereign'
+                        ? 'ABSOLUTE ZERO JUDGMENT'
+                        : 'VOID GRAVITY PINBALL';
           s.villainSigWarnName = sigName;
           s.villainSigWarnText =
             cand.kind === 'voidOverlord'
@@ -14482,14 +15751,15 @@ function Scene({
       sl.y += sl.vy * dt;
       sl.z += sl.vz * dt;
       const prog = 1 - sl.life / sl.maxLife;
-      const sc = THREE.MathUtils.lerp(0.7, sl.maxScale, 1 - Math.pow(1 - prog, 2));
+      const sc = THREE.MathUtils.lerp(0.88, sl.maxScale * 1.24, 1 - Math.pow(1 - prog, 2.3));
       mesh.visible = true;
       mesh.position.set(sl.x, sl.y, sl.z);
-      mesh.rotation.set(sl.pitch, sl.yaw, sl.roll + prog * 1.3);
-      mesh.scale.set(sc, sc * 0.48, sc);
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.set(sl.color);
-      mat.opacity = (1 - prog) * 0.92;
+      mesh.rotation.set(sl.pitch, sl.yaw, sl.roll + prog * 1.55);
+      mesh.scale.set(sc, sc * 0.62, sc);
+      const smat = slashMats[i];
+      smat.uniforms.uColor.value.set(sl.color);
+      smat.uniforms.uProgress.value = prog;
+      smat.uniforms.uOpacity.value = Math.pow(1 - prog, 0.72) * 0.98;
     }
 
     for (let i = 0; i < domesRef.current.length; i++) {
@@ -14507,13 +15777,15 @@ function Scene({
         continue;
       }
       const prog = 1 - d.life / d.maxLife;
-      const rad = THREE.MathUtils.lerp(0.7, d.maxRadius, 1 - Math.pow(1 - prog, 3));
+      const rad = THREE.MathUtils.lerp(0.75, d.maxRadius * 1.12, 1 - Math.pow(1 - prog, 3));
       mesh.visible = true;
       mesh.position.set(d.x, d.y, d.z);
       mesh.scale.set(rad, rad, rad);
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.set(d.color);
-      mat.opacity = (1 - prog) * 0.62;
+      const dmat = domeMats[i];
+      dmat.uniforms.uColor.value.set(d.color);
+      dmat.uniforms.uProgress.value = prog;
+      dmat.uniforms.uOpacity.value = Math.pow(1 - prog, 1.05) * 0.92;
+      dmat.uniforms.uTime.value = (d.maxLife - d.life) * 2.4;
     }
 
     for (let i = 0; i < cratersRef.current.length; i++) {
@@ -14548,6 +15820,7 @@ function Scene({
     debrisPhysics.update(dt, destruction);
     fireManager.update(dt, camera.position.x, camera.position.z);
     impactText.update(rawDt);
+    hitImpact.update(dt, camera);
 
     // Continuously Record Last 4.5 Seconds @ 30 Hz into Lightweight ReplayBuffer!
     s.lastBurstTimer = Math.max(0, s.lastBurstTimer - rawDt);
@@ -14599,16 +15872,8 @@ function Scene({
       }
     }
 
-    // Floating Damage Numbers + Passive Energy/HP Regen
-    for (let i = dmgListRef.current.length - 1; i >= 0; i--) {
-      const d = dmgListRef.current[i];
-      d.life -= rawDt;
-      d.y += 2.6 * rawDt;
-      if (d.life <= 0) {
-        dmgListRef.current.splice(i, 1);
-        s.dmgDirty = true;
-      }
-    }
+    // Zero-React 3D Pooled Floating Damage Numbers + Passive Energy/HP Regen
+    damagePool.update(rawDt);
     s.energy = Math.min(100, s.energy + 2.4 * dt * getConfig('ultimateChargeRate'));
     if (s.hitFlash <= 0 && s.hp < s.maxHp) {
       s.hp = Math.min(s.maxHp, s.hp + 2.2 * dt);
@@ -14840,10 +16105,12 @@ function Scene({
           osc * s.shakeDirY * mag * 0.65 + (Math.random() - 0.5) * mag * 0.55;
       }
       _vA.copy(_vCamLook).addScaledVector(_vCamDir, 12);
-      // Event Framing: Gently tilt look-target upward toward a nearby collapsing skyscraper so it fills the frame!
+      // Event Framing: Track collapsing skyscraper smoothly from upper stories down to ground impact!
       if (collapseEventActive) {
-        const blend = Math.min(0.42, (s.collapseCamTimer / 2.45) * 0.45);
-        _vB.set(s.collapseFocusX, Math.min(28, s.collapseFocusH * 0.42), s.collapseFocusZ);
+        const remFrac = Math.min(1, s.collapseCamTimer / COLLAPSE_DURATION);
+        const blend = Math.min(0.68, remFrac * 0.78);
+        const trackY = Math.max(4.0, Math.min(34, s.collapseFocusH * (0.12 + remFrac * 0.42)));
+        _vB.set(s.collapseFocusX, trackY, s.collapseFocusZ);
         _vA.lerp(_vB, blend);
       }
       camera.lookAt(_vA);
@@ -14999,6 +16266,7 @@ function Scene({
         ),
       );
       hud.bannerText = s.bannerText;
+      hud.victoryPoseActive = false;
       onHudSync();
     }
 
@@ -15009,23 +16277,11 @@ function Scene({
         prev.score === s.score ? prev : {...prev, score: s.score},
       );
     }
-    if (s.dmgDirty) {
-      s.dmgDirty = false;
-      setDamagePopups([...dmgListRef.current]);
-    }
   });
 
   return (
     <group>
       <fogExp2 attach="fog" args={[THEME.fogHex, 0.0038]} />
-
-      <Physics
-        gravity={[0, getConfig('gravity'), 0]}
-        timeStep={1 / 60}
-        interpolate={false}
-        paused={isPaused || gameState.status !== 'PLAYING'}>
-        <CuboidCollider args={[260, 0.5, 260]} position={[0, -0.5, 0]} />
-      </Physics>
 
       {/* 400 x 400 Open Downtown Battleground (90u shadow culling + full disposal!) */}
       <ProceduralCity
@@ -15175,6 +16431,53 @@ function Scene({
       <primitive object={lightningPool.rootGroup} />
       <primitive object={beamPool.rootGroup} />
       <primitive object={impactText.rootGroup} />
+      <primitive object={damagePool.rootGroup} />
+      <primitive object={hitImpact.rootGroup} />
+
+      {/* Celebratory 3D Victory Pose Stage Spotlight Column & Hero Aura Ring */}
+      <group ref={victoryStageVfxRef} visible={false}>
+        <mesh position={[0, 14, 0]}>
+          <cylinderGeometry args={[2.1, 3.6, 28, 20, 1, true]} />
+          <meshBasicMaterial
+            ref={victoryPillarMatRef}
+            color="#facc15"
+            transparent
+            opacity={0.22}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh
+          ref={victoryOrbitRingRef}
+          position={[0, 0.14, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.65, 2.25, 36]} />
+          <meshBasicMaterial
+            ref={victoryRingMatRef}
+            color="#fde047"
+            transparent
+            opacity={0.82}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh position={[0, 0.1, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[2.75, 2.95, 36]} />
+          <meshBasicMaterial
+            color="#ffffff"
+            transparent
+            opacity={0.55}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
 
       {/* Replay Attack Burst Sphere */}
       <mesh ref={replayBurstRef} visible={false}>
@@ -16124,26 +17427,40 @@ function Scene({
         </React.Fragment>
       ))}
 
-      {/* Solaris Starlight Cannon Multi-Layer Plasma Beam + Racing Spiral Vortex Rings */}
+      {/* Realistic Multi-Layer Energy Beam (White-Hot Core + Additive Plasma Sheath + Muzzle Flare + Spiral Vortex Rings) */}
       <group ref={beamGroupRef} visible={false}>
+        {/* Blazing Muzzle Energy Flare Sphere at Caster Hands */}
+        <mesh position={[0, 0, 0.9]}>
+          <sphereGeometry args={[2.35, 14, 12]} />
+          <meshBasicMaterial
+            color="#ffffff"
+            transparent
+            opacity={0.95}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
         <mesh ref={beamCoreRef} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.85, 1.25, 1, 14]} />
+          <cylinderGeometry args={[0.92, 1.38, 1, 14]} />
           <meshBasicMaterial color="#ffffff" toneMapped={false} />
         </mesh>
         <mesh
           ref={beamOuterRef}
           rotation={[Math.PI / 2, 0, 0]}
           position={[0, 0, 32]}>
-          <cylinderGeometry args={[2.1, 2.8, 64, 14, 1, true]} />
+          <cylinderGeometry args={[2.25, 3.1, 64, 16, 1, true]} />
           <meshBasicMaterial
             color="#38bdf8"
             transparent
-            opacity={0.5}
+            opacity={0.62}
             side={THREE.DoubleSide}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
             toneMapped={false}
           />
         </mesh>
-        {/* 10 Fast-Moving Energy Rings Sliding Down Solaris's Starlight Cannon Beam! */}
+        {/* 10 Fast-Moving Additive Plasma Vortex Rings Racing Down the Beam */}
         {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((rIdx) => (
           <mesh
             key={`bhlx-${rIdx}`}
@@ -16151,26 +17468,28 @@ function Scene({
               beamHelixRefs.current[rIdx] = el;
             }}
             position={[0, 0, 2 + rIdx * 6]}>
-            <torusGeometry args={[2.55, 0.2, 6, 18]} />
+            <torusGeometry args={[2.65, 0.22, 6, 18]} />
             <meshBasicMaterial
               color={rIdx % 2 === 0 ? '#7dd3fc' : '#ffffff'}
               transparent
-              opacity={0.88}
+              opacity={0.92}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
               toneMapped={false}
             />
           </mesh>
         ))}
       </group>
 
-      {/* Kinetic Mach-Pressure Cones with Soft Radial-Streak Alpha Texture (Sharp White Leading Edge -> Translucent Distortion!) */}
+      {/* Kinetic Mach-Pressure Cones (28-segment smooth translucent supersonic veils with fade-out) */}
       <group ref={coneBlastRef} visible={false}>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[3.4, 22, 16, 1, true]} />
+          <coneGeometry args={[2.1, 15, 28, 1, true]} />
           <meshBasicMaterial
             map={AssetCache.machConeTex}
             color="#ffffff"
             transparent
-            opacity={0.9}
+            opacity={0.48}
             side={THREE.DoubleSide}
             depthWrite={false}
             blending={THREE.AdditiveBlending}
@@ -16178,25 +17497,12 @@ function Scene({
           />
         </mesh>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[6.0, 20, 16, 1, true]} />
+          <coneGeometry args={[3.9, 13.5, 28, 1, true]} />
           <meshBasicMaterial
             map={AssetCache.machConeTex}
             color="#fef08a"
             transparent
-            opacity={0.72}
-            side={THREE.DoubleSide}
-            depthWrite={false}
-            blending={THREE.AdditiveBlending}
-            toneMapped={false}
-          />
-        </mesh>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[8.8, 18, 16, 1, true]} />
-          <meshBasicMaterial
-            map={AssetCache.machConeTex}
-            color="#e0f2fe"
-            transparent
-            opacity={0.48}
+            opacity={0.3}
             side={THREE.DoubleSide}
             depthWrite={false}
             blending={THREE.AdditiveBlending}
@@ -16325,38 +17631,31 @@ function Scene({
           toneMapped={false}
         />
       </instancedMesh>
+      {/* Single-Draw-Call GLSL Tapered Anime Blade & Impact Slash Crescents */}
       {slashesRef.current.map((_, idx) => (
         <mesh
           key={`sl-${idx}`}
           ref={(el) => {
             slashRefs.current[idx] = el;
           }}
-          visible={false}>
-          <torusGeometry args={[1.0, 0.16, 6, 18, Math.PI * 0.85]} />
-          <meshBasicMaterial
-            color="#ff2a55"
-            transparent
-            opacity={0.9}
-            side={THREE.DoubleSide}
-            toneMapped={false}
-          />
-        </mesh>
+          geometry={slashGeo}
+          material={slashMats[idx]}
+          visible={false}
+          frustumCulled={false}
+        />
       ))}
+      {/* Single-Draw-Call GLSL Hollow Fresnel Shockwave & Explosion Domes */}
       {domesRef.current.map((_, idx) => (
         <mesh
           key={`dm-${idx}`}
           ref={(el) => {
             domeRefs.current[idx] = el;
           }}
-          visible={false}>
-          <icosahedronGeometry args={[1, 1]} />
-          <meshBasicMaterial
-            color="#fef08a"
-            transparent
-            opacity={0.62}
-            toneMapped={false}
-          />
-        </mesh>
+          geometry={domeGeo}
+          material={domeMats[idx]}
+          visible={false}
+          frustumCulled={false}
+        />
       ))}
       {cratersRef.current.map((_, idx) => (
         <mesh
@@ -16374,22 +17673,6 @@ function Scene({
           />
         </mesh>
       ))}
-
-      {/* World-Space Floating Damage Numbers */}
-      {!isOverlayVisible &&
-        gameState.status === 'PLAYING' &&
-        damagePopups.map((d) => (
-          <Html key={d.id} position={[d.x, d.y, d.z]} center zIndexRange={[10, 0]}>
-            <div
-              className="pointer-events-none select-none font-black text-base tracking-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
-              style={{
-                color: d.color,
-                opacity: Math.min(1, (d.life / d.maxLife) * 1.4),
-              }}>
-              {d.label ?? `-${d.amount}`}
-            </div>
-          </Html>
-        ))}
     </group>
   );
 }
@@ -16482,6 +17765,10 @@ export interface GameProps {
   onCycleGraphicsQuality: () => void;
   fpsDomRef?: MutableRefObject<HTMLSpanElement | null>;
   resetCitySignal: number;
+  collapseNearestSignal?: number;
+  victoryPoseSignal?: number;
+  victoryPoseSkipSignal?: number;
+  victoryShowcaseActive?: boolean;
   onToggleSandbox: () => void;
   upgradesRef: MutableRefObject<WaveUpgradesState>;
   fullHealSignal: number;
@@ -16521,6 +17808,10 @@ export function Game({
   onCycleGraphicsQuality,
   fpsDomRef,
   resetCitySignal,
+  collapseNearestSignal = 0,
+  victoryPoseSignal = 0,
+  victoryPoseSkipSignal = 0,
+  victoryShowcaseActive = false,
   onToggleSandbox,
   upgradesRef,
   fullHealSignal,
@@ -16562,15 +17853,22 @@ export function Game({
     }
   }, [gameStateRef, isPaused, isOverlayVisible, touchRef]);
 
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
+  const graphicsBudget = useMemo(
+    () => resolveGraphicsBudget(graphicsQuality, isSoftwareGl),
+    [graphicsQuality, isSoftwareGl],
+  );
+
   const createGlRenderer = useCallback(
     (defaultProps: Record<string, unknown>) => {
       try {
+        const useAA = !isSoftwareGl;
         const context =
           !defaultProps.context &&
           defaultProps.canvas instanceof HTMLCanvasElement
             ? (defaultProps.canvas.getContext('webgl2', {
                 alpha: false,
-                antialias: false,
+                antialias: useAA,
                 powerPreference: 'high-performance',
                 preserveDrawingBuffer: false,
               }) ?? undefined)
@@ -16579,13 +17877,14 @@ export function Game({
           ...defaultProps,
           ...(context ? {context} : {}),
           alpha: false,
-          antialias: false,
+          antialias: useAA,
           powerPreference: 'high-performance',
           preserveDrawingBuffer: false,
         });
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.15;
-        renderer.shadowMap.enabled = true;
+        renderer.toneMappingExposure = 1.08;
+        renderer.shadowMap.enabled = !isSoftwareGl;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         return renderer;
       } catch (err) {
@@ -16594,7 +17893,7 @@ export function Game({
         return new Promise<never>(() => {});
       }
     },
-    [],
+    [isSoftwareGl],
   );
 
   return (
@@ -16605,8 +17904,8 @@ export function Game({
       {webGlAvailable ? (
         <CanvasErrorBoundary>
           <Canvas
-            shadows="soft"
-            dpr={graphicsQuality === 'high' ? STATIC_DPR_HIGH : STATIC_DPR_STD}
+            shadows={graphicsBudget.shadowsEnabled ? 'soft' : false}
+            dpr={graphicsBudget.maxDpr}
             camera={STATIC_CAMERA_CONFIG}
             gl={createGlRenderer}
             scene={STATIC_SCENE_CONFIG}>
@@ -16663,6 +17962,10 @@ export function Game({
                     ultDimRef={ultDimRef}
                     lightningFlashRef={lightningFlashRef}
                     resetCitySignal={resetCitySignal}
+                    collapseNearestSignal={collapseNearestSignal}
+                    victoryPoseSignal={victoryPoseSignal}
+                    victoryPoseSkipSignal={victoryPoseSkipSignal}
+                    victoryShowcaseActive={victoryShowcaseActive}
                     onToggleSandbox={onToggleSandbox}
                     upgradesRef={upgradesRef}
                     fullHealSignal={fullHealSignal}
@@ -16677,14 +17980,14 @@ export function Game({
                 </>
               )}
 
-              {/* Half-Resolution Bloom on HIGH/MEDIUM; Direct renderer.render on FAST for max 60 FPS! */}
-              {graphicsQuality !== 'fast' && (
+              {/* Half-Resolution Bloom on GPU HIGH/MEDIUM; Direct renderer.render on FAST & software WebGL for max FPS! */}
+              {graphicsBudget.bloomEnabled && (
                 <EffectComposer multisampling={0} resolutionScale={0.5}>
                   <Bloom
-                    luminanceThreshold={0.82}
+                    luminanceThreshold={0.85}
                     luminanceSmoothing={0.25}
-                    intensity={0.62}
-                    radius={0.4}
+                    intensity={0.55}
+                    radius={0.38}
                     mipmapBlur
                     resolutionScale={0.5}
                   />

@@ -311,6 +311,7 @@ export interface BuildingStructuralState {
   maxHp: number;
   tierCount: number;
   tierIntact: boolean[];
+  breakTierIdx: number;
   collapsing: boolean;
   collapseElapsed: number;
   collapsed: boolean;
@@ -326,6 +327,7 @@ export const BUILDING_STRUCTURES: BuildingStructuralState[] =
     maxHp: 100,
     tierCount: b.tierCount,
     tierIntact: Array.from({length: b.tierCount}, () => true),
+    breakTierIdx: Math.max(1, Math.floor(b.tierCount * 0.35)),
     collapsing: false,
     collapseElapsed: 0,
     collapsed: false,
@@ -339,6 +341,7 @@ export function resetBuildingStructures(): void {
   for (let i = 0; i < BUILDING_STRUCTURES.length; i++) {
     const st = BUILDING_STRUCTURES[i];
     st.hp = st.maxHp;
+    st.breakTierIdx = Math.max(1, Math.floor(st.tierCount * 0.35));
     st.collapsing = false;
     st.collapseElapsed = 0;
     st.collapsed = false;
@@ -424,9 +427,10 @@ export function damageBuildingStructure(
 
   if (st.hp <= 0 || intactRemaining <= Math.max(1, Math.floor(st.tierCount * 0.35))) {
     st.hp = 0;
-    st.collapsing = false;
-    st.collapsed = true;
-    for (let t = 0; t < st.tierIntact.length; t++) st.tierIntact[t] = false;
+    st.collapsing = true;
+    st.collapseElapsed = 0;
+    st.collapsed = false;
+    st.breakTierIdx = Math.max(0, Math.min(st.tierCount - 2, hitTier));
     const toCenterX = -b.x;
     const toCenterZ = -b.z;
     const tx = Math.abs(pushDirX) > 0.15 ? pushDirX : toCenterX;
@@ -873,7 +877,7 @@ export function createSkyscraperTextures(): CityTexturePack {
     return tex;
   });
 
-  // Realistic Weathered Dark Asphalt + Bump + Rain-Damp Puddle RoughnessMap!
+  // Sleek Realistic Dark Urban Asphalt + Fine Micro-Grain Bump + Subtle Damp Sheen RoughnessMap
   const cRoad = document.createElement('canvas');
   cRoad.width = cRoad.height = 512;
   const rCtx = cRoad.getContext('2d')!;
@@ -884,93 +888,98 @@ export function createSkyscraperTextures(): CityTexturePack {
   cRoadR.width = cRoadR.height = 512;
   const rrCtx = cRoadR.getContext('2d')!;
 
-  rCtx.fillStyle = '#191d26';
+  rCtx.fillStyle = '#181c24';
   rCtx.fillRect(0, 0, 512, 512);
   rbCtx.fillStyle = '#808080';
   rbCtx.fillRect(0, 0, 512, 512);
-  // Rough gritty dry concrete base (~0.88 roughness)
-  rrCtx.fillStyle = '#e0e0e0';
+  // Smooth matte-satin dry tarmac base (~0.78 roughness)
+  rrCtx.fillStyle = '#c8c8c8';
   rrCtx.fillRect(0, 0, 512, 512);
 
+  // Subtle longitudinal tire-wear & lane sheen variation (looks like real city tarmac, zero polka-dots!)
+  const sheenBand1 = rCtx.createLinearGradient(0, 0, 512, 0);
+  sheenBand1.addColorStop(0, 'rgba(12, 15, 22, 0.14)');
+  sheenBand1.addColorStop(0.28, 'rgba(34, 41, 54, 0.12)');
+  sheenBand1.addColorStop(0.5, 'rgba(14, 18, 26, 0.16)');
+  sheenBand1.addColorStop(0.76, 'rgba(32, 39, 52, 0.11)');
+  sheenBand1.addColorStop(1, 'rgba(12, 15, 22, 0.14)');
+  rCtx.fillStyle = sheenBand1;
+  rCtx.fillRect(0, 0, 512, 512);
+
+  // Fine, sparse micro-aggregate mineral grain (1px subtle specks — far fewer & cleaner than heavy pebbles!)
   const rngR = createSeededRandom(1234);
-  for (let i = 0; i < 16000; i++) {
+  for (let i = 0; i < 4800; i++) {
     const x = rngR() * 512;
     const y = rngR() * 512;
     const v = rngR();
-    rCtx.fillStyle = v > 0.72 ? '#2b3342' : v > 0.3 ? '#11151d' : '#374152';
-    rCtx.fillRect(x, y, 2, 2);
-    rbCtx.fillStyle = v > 0.5 ? '#bababa' : '#484848';
-    rbCtx.fillRect(x, y, 2, 2);
-    if (v > 0.85) {
-      rrCtx.fillStyle = '#efefef';
-      rrCtx.fillRect(x, y, 2, 2);
-    }
+    rCtx.fillStyle =
+      v > 0.78
+        ? 'rgba(54, 64, 80, 0.42)'
+        : v > 0.35
+          ? 'rgba(14, 17, 24, 0.45)'
+          : 'rgba(38, 46, 60, 0.36)';
+    rCtx.fillRect(x, y, 1.3, 1.3);
+    rbCtx.fillStyle = v > 0.5 ? '#989898' : '#686868';
+    rbCtx.fillRect(x, y, 1.3, 1.3);
   }
-  // Subtle weathered hairline tar cracks
-  rCtx.strokeStyle = 'rgba(8, 10, 14, 0.75)';
-  rCtx.lineWidth = 1.6;
-  rbCtx.strokeStyle = '#202020';
-  rbCtx.lineWidth = 2;
-  for (let cr = 0; cr < 9; cr++) {
+
+  // Crisp subtle weathered hairline tar seams
+  rCtx.strokeStyle = 'rgba(7, 9, 13, 0.62)';
+  rCtx.lineWidth = 1.25;
+  rbCtx.strokeStyle = '#383838';
+  rbCtx.lineWidth = 1.5;
+  for (let cr = 0; cr < 5; cr++) {
     let cx = rngR() * 512;
     let cy = rngR() * 512;
     rCtx.beginPath();
     rbCtx.beginPath();
     rCtx.moveTo(cx, cy);
     rbCtx.moveTo(cx, cy);
-    for (let s = 0; s < 7; s++) {
-      cx += (rngR() - 0.5) * 44;
-      cy += (rngR() - 0.5) * 44;
+    for (let s = 0; s < 6; s++) {
+      cx += (rngR() - 0.5) * 46;
+      cy += (rngR() - 0.5) * 46;
       rCtx.lineTo(cx, cy);
       rbCtx.lineTo(cx, cy);
     }
     rCtx.stroke();
     rbCtx.stroke();
   }
-  // Darker Rain-Damp Glossy Patches (low roughness ~0.12 so neon signs, streetlamps & attacks reflect!)
-  for (let p = 0; p < 14; p++) {
-    const px = rngR() * 512;
-    const py = rngR() * 512;
-    const rad = 36 + rngR() * 78;
-    const darkGrad = rCtx.createRadialGradient(px, py, 6, px, py, rad);
-    darkGrad.addColorStop(0, 'rgba(6, 9, 16, 0.58)');
-    darkGrad.addColorStop(0.65, 'rgba(10, 14, 24, 0.34)');
-    darkGrad.addColorStop(1, 'rgba(10, 14, 24, 0)');
+
+  // Only 2 soft, subtle rain-damp sheen zones per tile (no stark circular blotches everywhere!)
+  for (let p = 0; p < 2; p++) {
+    const px = 96 + rngR() * 320;
+    const py = 96 + rngR() * 320;
+    const rad = 52 + rngR() * 54;
+    const darkGrad = rCtx.createRadialGradient(px, py, 8, px, py, rad);
+    darkGrad.addColorStop(0, 'rgba(8, 12, 20, 0.22)');
+    darkGrad.addColorStop(0.6, 'rgba(10, 14, 22, 0.11)');
+    darkGrad.addColorStop(1, 'rgba(10, 14, 22, 0)');
     rCtx.fillStyle = darkGrad;
     rCtx.beginPath();
     rCtx.arc(px, py, rad, 0, Math.PI * 2);
     rCtx.fill();
 
-    const roughGrad = rrCtx.createRadialGradient(px, py, 6, px, py, rad);
-    roughGrad.addColorStop(0, 'rgba(22, 22, 22, 0.96)');
-    roughGrad.addColorStop(0.68, 'rgba(56, 56, 56, 0.78)');
-    roughGrad.addColorStop(1, 'rgba(224, 224, 224, 0)');
+    const roughGrad = rrCtx.createRadialGradient(px, py, 8, px, py, rad);
+    roughGrad.addColorStop(0, 'rgba(64, 64, 64, 0.65)');
+    roughGrad.addColorStop(0.65, 'rgba(118, 118, 118, 0.35)');
+    roughGrad.addColorStop(1, 'rgba(200, 200, 200, 0)');
     rrCtx.fillStyle = roughGrad;
     rrCtx.beginPath();
     rrCtx.arc(px, py, rad, 0, Math.PI * 2);
     rrCtx.fill();
-
-    // Smooth water surface inside puddles
-    const bumpGrad = rbCtx.createRadialGradient(px, py, 4, px, py, rad * 0.85);
-    bumpGrad.addColorStop(0, 'rgba(128, 128, 128, 0.85)');
-    bumpGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
-    rbCtx.fillStyle = bumpGrad;
-    rbCtx.beginPath();
-    rbCtx.arc(px, py, rad * 0.85, 0, Math.PI * 2);
-    rbCtx.fill();
   }
 
   const asphalt = new THREE.CanvasTexture(cRoad);
   asphalt.wrapS = asphalt.wrapT = THREE.RepeatWrapping;
   asphalt.colorSpace = THREE.SRGBColorSpace;
-  asphalt.repeat.set(36, 36);
-  asphalt.anisotropy = 4;
+  asphalt.repeat.set(24, 24);
+  asphalt.anisotropy = 8;
   const asphaltBump = new THREE.CanvasTexture(cRoadB);
   asphaltBump.wrapS = asphaltBump.wrapT = THREE.RepeatWrapping;
-  asphaltBump.repeat.set(36, 36);
+  asphaltBump.repeat.set(24, 24);
   const asphaltRoughness = new THREE.CanvasTexture(cRoadR);
   asphaltRoughness.wrapS = asphaltRoughness.wrapT = THREE.RepeatWrapping;
-  asphaltRoughness.repeat.set(36, 36);
+  asphaltRoughness.repeat.set(24, 24);
 
   // Tiled Concrete Sidewalks
   const cWalk = document.createElement('canvas');

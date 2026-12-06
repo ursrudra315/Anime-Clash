@@ -23,6 +23,7 @@ import {
   HERO_LIST,
   HERO_MAP,
   THEME,
+  TOTAL_CAMPAIGN_WAVES,
   VILLAIN_DEF_MAP,
   WAVE_UPGRADES,
 } from './constants';
@@ -51,6 +52,10 @@ import BackgroundMusic from './utils/BackgroundMusic';
 import {battleSynthMusic} from './utils/BattleSynthMusic';
 import {gameAudio, type GameState, MenuOverlay} from './utils/helper';
 import {getBossPortraitUrl, getHeroPortraitUrl} from './utils/portraits';
+import {
+  canSkipVictoryPose,
+  VICTORY_POSE_PROFILES,
+} from './utils/victoryPose';
 import {
   usePlayground,
   usePlaygroundGameLifecycle,
@@ -82,7 +87,7 @@ function createInitialTelemetry(
     score: 0,
     heroId,
     waveNumber: waveNum,
-    endlessCycle: Math.max(0, waveNum - 6),
+    endlessCycle: Math.max(0, waveNum - TOTAL_CAMPAIGN_WAVES),
     bossKind: bDef.kind,
     bossName: bDef.name,
     bossTitle: bDef.title,
@@ -189,6 +194,11 @@ function createInitialTelemetry(
     impactFrameInverted: false,
     lastCastKey: '',
     lastCastTimer: 0,
+    victoryPoseActive: false,
+    victoryPoseElapsed: 0,
+    victoryPoseHeroId: heroId,
+    victoryPoseWave: waveNum,
+    victoryPoseFinal: false,
   };
 }
 
@@ -254,6 +264,9 @@ export default function App() {
   upgradesRef.current = upgrades;
   const [fullHealSignal, setFullHealSignal] = useState(0);
   const [resetCitySignal, setResetCitySignal] = useState(0);
+  const [collapseNearestSignal, setCollapseNearestSignal] = useState(0);
+  const [victoryPoseSignal, setVictoryPoseSignal] = useState(0);
+  const [victoryPoseSkipSignal, setVictoryPoseSkipSignal] = useState(0);
   const [lightingPreset, setLightingPreset] = useState<LightingPreset>('sunset');
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>('medium');
@@ -683,7 +696,9 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <div className="px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-500/30 to-fuchsia-500/30 border border-amber-400/70 text-[11px] sm:text-xs font-black tracking-wide text-amber-200 whitespace-nowrap">
               WAVE {hud.waveNumber}
-              {hud.waveNumber > 6 ? ' · ENDLESS' : ' / 6'}
+              {hud.waveNumber > TOTAL_CAMPAIGN_WAVES
+                ? ' · ENDLESS'
+                : ` / ${TOTAL_CAMPAIGN_WAVES}`}
             </div>
             <div className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] sm:text-xs font-bold whitespace-nowrap">
               <span className="text-slate-400 mr-1 max-[400px]:hidden">SCORE</span>
@@ -771,6 +786,12 @@ export default function App() {
           onCycleGraphicsQuality={handleCycleGraphicsQuality}
           fpsDomRef={fpsDomRef}
           resetCitySignal={resetCitySignal}
+          collapseNearestSignal={collapseNearestSignal}
+          victoryPoseSignal={victoryPoseSignal}
+          victoryPoseSkipSignal={victoryPoseSkipSignal}
+          victoryShowcaseActive={
+            waveModal === 'victoryBanner' || gameState.status === 'VICTORY'
+          }
           onToggleSandbox={handleToggleSandbox}
           upgradesRef={upgradesRef}
           fullHealSignal={fullHealSignal}
@@ -784,6 +805,84 @@ export default function App() {
           selectStageControlRef={selectStageControlRef}
           selectShowP2={selectShowP2}
         />
+
+        {/* 3D VICTORY POSE CINEMATIC HUD — Center viewport kept wide open for the live 3D posing hero! */}
+        {gameState.status === 'PLAYING' &&
+          !isOverlayVisible &&
+          hud.victoryPoseActive &&
+          (() => {
+            const vp = VICTORY_POSE_PROFILES[hud.victoryPoseHeroId] ?? VICTORY_POSE_PROFILES[selectedHero];
+            const skippable = canSkipVictoryPose(hud.victoryPoseElapsed);
+            return (
+              <div
+                data-testid="victory-pose-hud"
+                className="absolute inset-0 z-30 pointer-events-none flex flex-col justify-between">
+                {/* Top Cinema Bar with Victory Title */}
+                <div className="w-full bg-gradient-to-b from-slate-950/92 via-slate-950/70 to-transparent px-6 pt-3 pb-7 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="px-3 py-1 rounded-md border text-xs font-black tracking-[0.22em] uppercase shadow-lg"
+                      style={{
+                        borderColor: vp.accentColor,
+                        color: vp.accentColor,
+                        backgroundColor: 'rgba(2, 6, 23, 0.85)',
+                      }}>
+                      {hud.victoryPoseFinal
+                        ? 'FINAL GAUNTLET CLEARED'
+                        : `WAVE ${hud.victoryPoseWave} VICTORY`}
+                    </div>
+                    <div
+                      className="text-xl sm:text-2xl font-black tracking-wider text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)]"
+                      style={{fontFamily: THEME.displayFont}}>
+                      {vp.poseTitle}
+                    </div>
+                  </div>
+                  <div className="text-right hidden sm:block">
+                    <div className="text-[10px] font-bold tracking-[0.2em] text-slate-400 uppercase">
+                      SCORE
+                    </div>
+                    <div className="text-lg font-black text-amber-300 tabular-nums">
+                      {hud.score.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bottom Lower-Third Winner Card — keeps center hero silhouette 100% unobstructed */}
+                <div className="w-full bg-gradient-to-t from-slate-950/95 via-slate-950/75 to-transparent px-6 pt-8 pb-5 flex flex-col sm:flex-row items-start sm:items-end justify-between gap-3">
+                  <div className="max-w-xl">
+                    <div className="flex items-center gap-2.5 mb-1">
+                      <span
+                        className="inline-block w-2.5 h-7 rounded-sm"
+                        style={{backgroundColor: vp.accentColor}}
+                      />
+                      <h2
+                        className="text-3xl sm:text-4xl font-black tracking-wide text-white drop-shadow-[0_3px_12px_rgba(0,0,0,0.95)]"
+                        style={{fontFamily: THEME.displayFont}}>
+                        {vp.heroName} WINS!
+                      </h2>
+                    </div>
+                    <p className="text-xs sm:text-sm font-semibold text-slate-200 italic drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] pl-5">
+                      {vp.quote}
+                    </p>
+                  </div>
+                  {skippable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        gameAudio.playCrispClick();
+                        setVictoryPoseSkipSignal((n) => n + 1);
+                      }}
+                      className="pointer-events-auto shrink-0 px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm tracking-wider uppercase text-slate-950 shadow-xl transition-transform hover:scale-105 active:scale-95"
+                      style={{
+                        background: `linear-gradient(90deg, ${vp.accentColor}, ${vp.secondaryColor})`,
+                      }}>
+                      [SPACE] CONTINUE →
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
         {/* Tiny Unobtrusive Live FPS Counter in Top-Right Corner (Direct DOM Ref — ZERO React re-renders!) */}
         <div className="absolute top-1.5 right-2 z-30 pointer-events-none flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-950/75 border border-emerald-400/40 text-[10px] font-black tracking-wider text-emerald-300 tabular-nums">
@@ -1371,38 +1470,55 @@ export default function App() {
           </div>
         )}
 
-        {/* LEFT-SIDE STYLIZED TILTED ATTACK CALLOUT BANNER (1.2s on E / RMB / Q!) */}
+        {/* LEFT-SIDE STYLIZED ANIME MOVE CALLOUT BANNER (1.2s on E / RMB / Q!) */}
         {gameState.status === 'PLAYING' &&
           !isOverlayVisible &&
           !photoMode &&
           hud.attackCalloutTimer > 0.02 &&
           hud.attackCalloutText && (
-            <div className="absolute left-3 sm:left-5 top-24 sm:top-28 pointer-events-none z-[25]">
+            <div
+              data-testid="attack-callout-banner"
+              className="absolute left-3 sm:left-6 top-24 sm:top-28 pointer-events-none z-[25]">
               <div
-                className="relative overflow-hidden -skew-x-12 px-4 sm:px-6 py-1.5 sm:py-2 bg-slate-950/92 border-l-4 border-y border-r border-white/80 shadow-[0_0_28px_rgba(251,191,36,0.55)]"
+                className="relative overflow-hidden -skew-x-12 px-5 sm:px-7 py-2 sm:py-2.5 bg-slate-950/95 border-l-[5px] border-y-2 border-r border-white/85"
                 style={{
                   borderLeftColor: hud.attackCalloutColor,
-                  opacity: Math.min(1, hud.attackCalloutTimer * 2.5),
+                  boxShadow: `0 0 34px ${hud.attackCalloutColor}88, inset 0 0 18px ${hud.attackCalloutColor}33`,
+                  opacity: Math.min(1, hud.attackCalloutTimer * 2.8),
+                  transform: `skewX(-12deg) translateX(${Math.max(0, (hud.attackCalloutTimer - 1.02) * -180)}px)`,
                 }}>
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
-                    background: `linear-gradient(105deg, transparent 20%, ${hud.attackCalloutColor}55 50%, transparent 80%)`,
-                    transform: `translateX(${(1 - hud.attackCalloutTimer / 1.2) * 140 - 40}%)`,
+                    background: `linear-gradient(105deg, transparent 15%, ${hud.attackCalloutColor}77 50%, #ffffff99 56%, transparent 82%)`,
+                    transform: `translateX(${(1 - hud.attackCalloutTimer / 1.2) * 160 - 45}%)`,
                   }}
                 />
                 <div className="relative skew-x-12">
-                  <div className="text-[9px] sm:text-[10px] font-black tracking-[0.22em] text-slate-300 uppercase leading-none">
-                    {hud.attackCalloutSub}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="inline-block w-2 h-2 rounded-xs"
+                      style={{backgroundColor: hud.attackCalloutColor}}
+                    />
+                    <span className="text-[10px] sm:text-[11px] font-black tracking-[0.26em] text-slate-200 uppercase leading-none">
+                      {hud.attackCalloutSub}
+                    </span>
                   </div>
                   <div
-                    className="text-base sm:text-xl font-black tracking-wider text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] leading-tight mt-0.5"
+                    className="text-lg sm:text-2xl font-black tracking-wider text-white leading-tight mt-1"
                     style={{
                       fontFamily: THEME.displayFont,
-                      color: hud.attackCalloutColor,
+                      color: '#ffffff',
+                      textShadow: `0 0 14px ${hud.attackCalloutColor}, 0 2px 6px rgba(0,0,0,0.95)`,
                     }}>
                     {hud.attackCalloutText}
                   </div>
+                  <div
+                    className="h-[3px] w-full mt-1 rounded-full"
+                    style={{
+                      background: `linear-gradient(90deg, ${hud.attackCalloutColor}, #ffffff 65%, transparent)`,
+                    }}
+                  />
                 </div>
               </div>
             </div>
@@ -1890,6 +2006,17 @@ export default function App() {
               </button>
             </div>
 
+            {/* Collapse Nearest Skyscraper (Demo / Destruction Sandbox) */}
+            <button
+              type="button"
+              onClick={() => {
+                setCollapseNearestSignal((n) => n + 1);
+                setIsSandboxOpen(false);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/80 text-rose-100 text-xs font-black">
+              Collapse Nearest Skyscraper
+            </button>
+
             {/* Reset City Destruction */}
             <button
               type="button"
@@ -1898,13 +2025,13 @@ export default function App() {
               Reset City Destruction
             </button>
 
-            {/* Jump to Wave 1 - 6 */}
+            {/* Jump to Wave 1 - 10 */}
             <div>
               <div className="text-[10px] font-black text-slate-400 mb-1 uppercase">
-                Jump to Squad Wave (1–6)
+                Jump to Squad Wave (1–{TOTAL_CAMPAIGN_WAVES})
               </div>
-              <div className="grid grid-cols-6 gap-1">
-                {[1, 2, 3, 4, 5, 6].map((w) => (
+              <div className="grid grid-cols-5 gap-1">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((w) => (
                   <button
                     key={w}
                     type="button"
@@ -1997,6 +2124,18 @@ export default function App() {
                 ))}
               </div>
             </div>
+
+            {/* Trigger 3D Victory Pose Sequence Preview / Instant Boss KO */}
+            <button
+              type="button"
+              onClick={() => {
+                gameAudio.playCrispClick();
+                setIsSandboxOpen(false);
+                setVictoryPoseSignal((n) => n + 1);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg border border-amber-400/80 bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-xs font-black tracking-wide">
+              Trigger 3D Victory Pose (KO Boss)
+            </button>
 
             {/* Photo / Showcase Mode */}
             <button
@@ -2201,41 +2340,41 @@ export default function App() {
         </div>
       )}
 
-      {/* WAVE 6 FINAL GAUNTLET VICTORY BANNER — CONTINUE ENDLESS MODE OR SWITCH HERO */}
+      {/* WAVE 6 FINAL GAUNTLET VICTORY BANNER — Anchored lower-third so the live 3D posing hero stays visible! */}
       {gameState.status === 'PLAYING' && waveModal === 'victoryBanner' && (
-        <MenuOverlay tone="victory" zIndex={45}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-950/96 border-2 border-amber-400 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-3 shadow-2xl text-center">
-            <div className="flex items-center gap-2 text-amber-300">
-              <Trophy size={28} />
-              <h2
-                className="text-2xl sm:text-3xl font-black"
-                style={{fontFamily: THEME.displayFont}}>
-                FINAL GAUNTLET CONQUERED!
-              </h2>
-            </div>
+        <div className="fixed inset-0 z-45 pointer-events-none flex flex-col justify-between items-center p-5">
+          <div className="mt-2 px-5 py-2 rounded-xl bg-slate-950/85 border border-amber-400/70 flex items-center gap-2.5 text-amber-300 shadow-2xl">
+            <Trophy size={24} />
+            <h2
+              className="text-2xl sm:text-3xl font-black tracking-wide"
+              style={{fontFamily: THEME.displayFont}}>
+              FINAL GAUNTLET CONQUERED!
+            </h2>
+          </div>
+          <div className="pointer-events-auto w-full max-w-lg flex flex-col items-center bg-slate-950/90 border-2 border-amber-400 rounded-2xl p-4 gap-3 shadow-2xl text-center">
             <p className="text-xs sm:text-sm text-slate-200">
-              You defeated VEXUS, TITAN-X, and RYUJIN together! Score:{' '}
+              {HERO_MAP[selectedHero].name} defeated VEXUS, TITAN-X, and RYUJIN! Score:{' '}
               <span className="font-black text-amber-300">
                 {hud.score.toLocaleString()}
               </span>
             </p>
-            <div className="w-full flex flex-col gap-2">
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 autoFocus
                 onClick={handleContinueEndless}
-                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500 to-amber-400 hover:from-fuchsia-400 hover:to-amber-300 text-slate-950 font-black text-sm sm:text-base">
-                CONTINUE ENDLESS MODE (Stronger Bosses)
+                className="min-h-[46px] px-4 py-2 rounded-xl bg-gradient-to-r from-fuchsia-500 to-amber-400 hover:from-fuchsia-400 hover:to-amber-300 text-slate-950 font-black text-xs sm:text-sm">
+                CONTINUE ENDLESS MODE
               </button>
               <button
                 type="button"
                 onClick={handleSwitchHero}
-                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-200 font-black text-sm">
+                className="min-h-[46px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-cyan-200 font-black text-xs sm:text-sm">
                 SWITCH HERO
               </button>
             </div>
           </div>
-        </MenuOverlay>
+        </div>
       )}
 
       {/* GAME MENU / PAUSE OVERLAY */}
@@ -2365,8 +2504,8 @@ export default function App() {
               <div>
                 <span className="font-black text-amber-300">Controls:</span>{' '}
                 WASD / Stick Move · Mouse Look (click arena) or Right-Half Drag
-                · Space Jump (Valkor Hold-Charge Leap, Helion 2×Space Flight,
-                Torren Double-Jump) · Shift Invulnerable Dash-Dodge · LMB 4-Hit
+                · Space Jump (Saitama Hold-Charge Leap, Goku 2×Space Flight,
+                Naruto Double-Jump) · Shift Invulnerable Dash-Dodge · LMB 4-Hit
                 Combo (Hold Space on Hit 4 for Uppercut Air Combo) · Hold V
                 Charge Power · E Skill · Q Ultimate · X Dramatic Finish (below
                 15% Boss HP) · RMB Blink / Grapple.
@@ -2430,15 +2569,20 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* VICTORY OVERLAY (Template SDK Compatibility) */}
+      {/* VICTORY OVERLAY (Live 3D Posing Hero Centered Behind Lower-Third Banner) */}
       {gameState.status === 'VICTORY' && (
-        <MenuOverlay tone="victory" zIndex={40}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-slate-950/96 border-2 border-emerald-400 rounded-2xl p-5 gap-3 text-center">
+        <div className="fixed inset-0 z-40 pointer-events-none flex flex-col justify-between items-center p-6">
+          <div className="mt-2 px-6 py-2 rounded-xl bg-slate-950/85 border border-emerald-400/70 shadow-2xl">
             <h1
-              className="text-3xl font-black text-emerald-300"
+              className="text-3xl font-black text-emerald-300 tracking-wide"
               style={{fontFamily: THEME.displayFont}}>
-              CHAMPION!
+              {HERO_MAP[selectedHero].name} — CHAMPION!
             </h1>
+          </div>
+          <div className="pointer-events-auto w-full max-w-md flex flex-col items-center bg-slate-950/90 border-2 border-emerald-400 rounded-2xl p-4 gap-3 text-center shadow-2xl">
+            <p className="text-xs sm:text-sm text-slate-200 italic">
+              {VICTORY_POSE_PROFILES[selectedHero].quote}
+            </p>
             <button
               type="button"
               autoFocus
@@ -2448,7 +2592,7 @@ export default function App() {
               PLAY AGAIN
             </button>
           </div>
-        </MenuOverlay>
+        </div>
       )}
     </div>
   );

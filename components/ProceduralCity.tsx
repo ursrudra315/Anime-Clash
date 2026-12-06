@@ -11,8 +11,65 @@ import {
 } from '../cityBuilder';
 import {CITY_HALF_EXTENT, STREET_WIDTH} from '../constants';
 import type {GraphicsQuality, LightingPreset} from '../types';
+import {AssetCache} from '../utils/AssetCache';
+import {evaluateTowerFallPose} from '../utils/buildingCollapse';
+import {detectSoftwareWebGL, resolveGraphicsBudget} from '../utils/perf';
 
 const _mDummy = new THREE.Object3D();
+
+/** Merges multiple positioned/sized boxes into one static BufferGeometry to slash draw calls. */
+function buildMergedBoxesGeo(
+  boxes: Array<{x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number}>,
+): THREE.BufferGeometry {
+  const src = new THREE.BoxGeometry(1, 1, 1);
+  const srcPos = src.getAttribute('position') as THREE.BufferAttribute;
+  const srcNorm = src.getAttribute('normal') as THREE.BufferAttribute;
+  const srcIdx = src.getIndex()!;
+  const vCount = srcPos.count;
+  const iCount = srcIdx.count;
+
+  const positions = new Float32Array(boxes.length * vCount * 3);
+  const normals = new Float32Array(boxes.length * vCount * 3);
+  const indices = new Uint16Array(boxes.length * iCount);
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (let bi = 0; bi < boxes.length; bi++) {
+    const b = boxes[bi];
+    const cosY = b.rotY ? Math.cos(b.rotY) : 1;
+    const sinY = b.rotY ? Math.sin(b.rotY) : 0;
+    const vOff = bi * vCount;
+    for (let i = 0; i < vCount; i++) {
+      const lx = srcPos.getX(i) * b.w;
+      const ly = srcPos.getY(i) * b.h;
+      const lz = srcPos.getZ(i) * b.d;
+      v.set(lx * cosY + lz * sinY + b.x, ly + b.y, -lx * sinY + lz * cosY + b.z);
+      const out = (vOff + i) * 3;
+      positions[out] = v.x;
+      positions[out + 1] = v.y;
+      positions[out + 2] = v.z;
+
+      const nx = srcNorm.getX(i);
+      const ny = srcNorm.getY(i);
+      const nz = srcNorm.getZ(i);
+      n.set(nx * cosY + nz * sinY, ny, -nx * sinY + nz * cosY).normalize();
+      normals[out] = n.x;
+      normals[out + 1] = n.y;
+      normals[out + 2] = n.z;
+    }
+    const iOff = bi * iCount;
+    for (let i = 0; i < iCount; i++) {
+      indices[iOff + i] = srcIdx.getX(i) + vOff;
+    }
+  }
+  src.dispose();
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
 
 const SKY_VERTEX_SHADER = `
   varying vec3 vWorldDir;
@@ -94,10 +151,11 @@ export const ProceduralCity = React.memo(function ProceduralCity({
   graphicsQuality?: GraphicsQuality;
 }) {
   const textures = useMemo(() => createSkyscraperTextures(), []);
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
 
-  // Subdivided 420x420 Vertex-Grid Road Mesh for REAL Sunken 3D Road Holes (1.2-3.0u deep)!
+  // Subdivided 420x420 Vertex-Grid Road Mesh for REAL Sunken 3D Road Holes (96x96 = 3x fewer tris, crisp 4.3u crater grid)
   const roadGeo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(420, 420, 168, 168);
+    const g = new THREE.PlaneGeometry(420, 420, 96, 96);
     g.rotateX(-Math.PI / 2);
     const posAttr = g.getAttribute('position') as THREE.BufferAttribute;
     const colors = new Float32Array(posAttr.count * 3);
@@ -111,10 +169,213 @@ export const ProceduralCity = React.memo(function ProceduralCity({
   }, []);
   const lastRoadResetRef = useRef(ROAD_CARVE_STATE.resetNonce);
 
+  // Shared pooled geometries & materials across all city buildings (eliminates ~2,000 duplicate GPU allocations!)
+  const shared = useMemo(() => {
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const unitSphereGeo = new THREE.SphereGeometry(1, 7, 7);
+    const unitCylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
+    const unitConeGeo = new THREE.ConeGeometry(1, 1, 10);
+    const rubbleBaseGeo = AssetCache.jaggedRubbleMoundGeo;
+    const fourPillarsStdGeo = buildMergedBoxesGeo([
+      {x: -0.48, y: 0, z: -0.48, w: 0.08, h: 1, d: 0.08},
+      {x: 0.48, y: 0, z: -0.48, w: 0.08, h: 1, d: 0.08},
+      {x: -0.48, y: 0, z: 0.48, w: 0.08, h: 1, d: 0.08},
+      {x: 0.48, y: 0, z: 0.48, w: 0.08, h: 1, d: 0.08},
+    ]);
+    const fourPillarsSpireGeo = buildMergedBoxesGeo([
+      {x: -0.48, y: 0, z: -0.48, w: 0.11, h: 1, d: 0.11, rotY: Math.PI / 4},
+      {x: 0.48, y: 0, z: -0.48, w: 0.11, h: 1, d: 0.11, rotY: Math.PI / 4},
+      {x: -0.48, y: 0, z: 0.48, w: 0.11, h: 1, d: 0.11, rotY: Math.PI / 4},
+      {x: 0.48, y: 0, z: 0.48, w: 0.11, h: 1, d: 0.11, rotY: Math.PI / 4},
+    ]);
+    const fourSpireNeonGeo = buildMergedBoxesGeo([
+      {x: -0.51, y: 0, z: -0.51, w: 0.018, h: 0.92, d: 0.018},
+      {x: 0.51, y: 0, z: -0.51, w: 0.018, h: 0.92, d: 0.018},
+      {x: -0.51, y: 0, z: 0.51, w: 0.018, h: 0.92, d: 0.018},
+      {x: 0.51, y: 0, z: 0.51, w: 0.018, h: 0.92, d: 0.018},
+    ]);
+    const parapetFrameGeo = buildMergedBoxesGeo([
+      {x: 0, y: 0.55, z: 0.48, w: 1.02, h: 1.0, d: 0.036},
+      {x: 0, y: 0.55, z: -0.48, w: 1.02, h: 1.0, d: 0.036},
+      {x: 0.48, y: 0.55, z: 0, w: 0.036, h: 1.0, d: 1.02},
+      {x: -0.48, y: 0.55, z: 0, w: 0.036, h: 1.0, d: 1.02},
+    ]);
+
+    const outerGroundMat = new THREE.MeshStandardMaterial({color: '#171b24', roughness: 0.92});
+    const bedrockMat = new THREE.MeshStandardMaterial({color: '#090c12', roughness: 0.98, metalness: 0.05});
+    const steelGirderMat = new THREE.MeshStandardMaterial({color: '#1b2230', roughness: 0.44, metalness: 0.84});
+    const concretePillarMat = new THREE.MeshStandardMaterial({color: '#475569', roughness: 0.88, metalness: 0.14});
+    const floorSlabMat = new THREE.MeshStandardMaterial({color: '#333c4c', roughness: 0.92, metalness: 0.12});
+    const ceilWarmMat = new THREE.MeshBasicMaterial({color: '#fef3c7', toneMapped: false});
+    const ceilCoolMat = new THREE.MeshBasicMaterial({color: '#bae6fd', toneMapped: false});
+    const ledgeMats: Record<string, THREE.MeshStandardMaterial> = {
+      concreteMidrise: new THREE.MeshStandardMaterial({color: '#8d867d', roughness: 0.78, metalness: 0.28}),
+      twinSpire: new THREE.MeshStandardMaterial({color: '#151926', roughness: 0.78, metalness: 0.28}),
+      default: new THREE.MeshStandardMaterial({color: '#364357', roughness: 0.78, metalness: 0.28}),
+    };
+    const colMats: Record<string, THREE.MeshStandardMaterial> = {
+      concreteMidrise: new THREE.MeshStandardMaterial({color: '#8d867d', roughness: 0.86, metalness: 0.42}),
+      twinSpire: new THREE.MeshStandardMaterial({color: '#151926', roughness: 0.36, metalness: 0.86}),
+      default: new THREE.MeshStandardMaterial({color: '#364357', roughness: 0.36, metalness: 0.42}),
+    };
+    const concreteAccentMat = new THREE.MeshStandardMaterial({color: '#64748b', roughness: 0.86, metalness: 0.18});
+    const glassTrimMat = new THREE.MeshBasicMaterial({color: '#38bdf8', transparent: true, opacity: 0.62, toneMapped: false});
+    const cyberMagentaMat = new THREE.MeshBasicMaterial({color: '#e879f9', toneMapped: false});
+    const billboardFrameMat = new THREE.MeshStandardMaterial({color: '#1e293b', metalness: 0.75, roughness: 0.35});
+    const antennaMetalMat = new THREE.MeshStandardMaterial({color: '#cbd5e1', metalness: 0.82, roughness: 0.25});
+    const spireMetalMat = new THREE.MeshStandardMaterial({color: '#94a3b8', metalness: 0.86, roughness: 0.22});
+    const waterTowerWoodMat = new THREE.MeshStandardMaterial({color: '#785842', roughness: 0.85});
+    const waterTowerCapMat = new THREE.MeshStandardMaterial({color: '#334155', roughness: 0.7});
+    const waterTowerLegMat = new THREE.MeshStandardMaterial({color: '#1e293b', metalness: 0.75});
+    const skylightMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.65,
+      transparent: true,
+      opacity: 0.74,
+      metalness: 0.85,
+      roughness: 0.14,
+    });
+    const rubbleBaseMat = new THREE.MeshStandardMaterial({
+      color: '#5a616d',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.28,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.95,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const rubbleSlabLightMat = new THREE.MeshStandardMaterial({
+      color: '#7a818c',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.24,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.92,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    const rubbleSlabDarkMat = new THREE.MeshStandardMaterial({
+      color: '#3c434f',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.26,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.94,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    const rubbleBeamMat = new THREE.MeshStandardMaterial({color: '#1b202b', roughness: 0.44, metalness: 0.86});
+
+    const trimBasicCache = new Map<string, THREE.MeshBasicMaterial>();
+    const trimEmissiveCache = new Map<string, THREE.MeshStandardMaterial>();
+    const awningCache = new Map<string, THREE.MeshStandardMaterial>();
+
+    for (const b of CITY_LAYOUT.buildings) {
+      if (!trimBasicCache.has(b.roofTrimColor)) {
+        trimBasicCache.set(
+          b.roofTrimColor,
+          new THREE.MeshBasicMaterial({color: b.roofTrimColor, toneMapped: false}),
+        );
+      }
+      if (!trimEmissiveCache.has(b.roofTrimColor)) {
+        trimEmissiveCache.set(
+          b.roofTrimColor,
+          new THREE.MeshStandardMaterial({
+            color: b.roofTrimColor,
+            emissive: b.roofTrimColor,
+            emissiveIntensity: 1.6,
+            toneMapped: false,
+          }),
+        );
+      }
+      const awnCol = b.awningColor ?? '#1d4ed8';
+      if (!awningCache.has(awnCol)) {
+        awningCache.set(
+          awnCol,
+          new THREE.MeshStandardMaterial({color: awnCol, roughness: 0.48}),
+        );
+      }
+    }
+
+    return {
+      unitBoxGeo,
+      unitSphereGeo,
+      unitCylGeo,
+      unitConeGeo,
+      rubbleBaseGeo,
+      fourPillarsStdGeo,
+      fourPillarsSpireGeo,
+      fourSpireNeonGeo,
+      parapetFrameGeo,
+      outerGroundMat,
+      bedrockMat,
+      steelGirderMat,
+      concretePillarMat,
+      floorSlabMat,
+      ceilWarmMat,
+      ceilCoolMat,
+      ledgeMats,
+      colMats,
+      concreteAccentMat,
+      glassTrimMat,
+      cyberMagentaMat,
+      billboardFrameMat,
+      antennaMetalMat,
+      spireMetalMat,
+      waterTowerWoodMat,
+      waterTowerCapMat,
+      waterTowerLegMat,
+      skylightMat,
+      rubbleBaseMat,
+      rubbleSlabLightMat,
+      rubbleSlabDarkMat,
+      rubbleBeamMat,
+      trimBasicCache,
+      trimEmissiveCache,
+      awningCache,
+    };
+  }, []);
+
   useEffect(() => () => {
     roadGeo.dispose();
     disposeCityTexturePack(textures);
-  }, [roadGeo, textures]);
+    shared.unitBoxGeo.dispose();
+    shared.unitSphereGeo.dispose();
+    shared.unitCylGeo.dispose();
+    shared.unitConeGeo.dispose();
+    shared.fourPillarsStdGeo.dispose();
+    shared.fourPillarsSpireGeo.dispose();
+    shared.fourSpireNeonGeo.dispose();
+    shared.parapetFrameGeo.dispose();
+    shared.outerGroundMat.dispose();
+    shared.bedrockMat.dispose();
+    shared.steelGirderMat.dispose();
+    shared.concretePillarMat.dispose();
+    shared.floorSlabMat.dispose();
+    shared.ceilWarmMat.dispose();
+    shared.ceilCoolMat.dispose();
+    Object.values(shared.ledgeMats).forEach((m) => m.dispose());
+    Object.values(shared.colMats).forEach((m) => m.dispose());
+    shared.concreteAccentMat.dispose();
+    shared.glassTrimMat.dispose();
+    shared.cyberMagentaMat.dispose();
+    shared.billboardFrameMat.dispose();
+    shared.antennaMetalMat.dispose();
+    shared.spireMetalMat.dispose();
+    shared.waterTowerWoodMat.dispose();
+    shared.waterTowerCapMat.dispose();
+    shared.waterTowerLegMat.dispose();
+    shared.skylightMat.dispose();
+    shared.rubbleBaseMat.dispose();
+    shared.rubbleSlabLightMat.dispose();
+    shared.rubbleSlabDarkMat.dispose();
+    shared.rubbleBeamMat.dispose();
+    shared.trimBasicCache.forEach((m) => m.dispose());
+    shared.trimEmissiveCache.forEach((m) => m.dispose());
+    shared.awningCache.forEach((m) => m.dispose());
+  }, [roadGeo, shared, textures]);
 
   const yellowStripesRef = useRef<THREE.InstancedMesh>(null);
   const dashedLanesRef = useRef<THREE.InstancedMesh>(null);
@@ -125,8 +386,13 @@ export const ProceduralCity = React.memo(function ProceduralCity({
   const lampBulbsRef = useRef<THREE.InstancedMesh>(null);
   const hvacBoxesRef = useRef<THREE.InstancedMesh>(null);
   const dustMotesRef = useRef<THREE.InstancedMesh>(null);
+  const skylineRingRef = useRef<THREE.InstancedMesh>(null);
+  const tierCornicesRef = useRef<THREE.InstancedMesh>(null);
+  const tierPillarsRef = useRef<THREE.InstancedMesh>(null);
+  const awningsRef = useRef<THREE.InstancedMesh>(null);
   const beaconMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const buildingGroupRefs = useRef<Array<THREE.Group | null>>([]);
+  const buildingSkeletonRefs = useRef<Array<THREE.Group | null>>([]);
   const buildingTierRefs = useRef<Array<Array<THREE.Group | null>>>(
     CITY_LAYOUT.buildings.map((b) => Array.from({length: b.tierCount}, () => null)),
   );
@@ -135,6 +401,100 @@ export const ProceduralCity = React.memo(function ProceduralCity({
   );
   const shadowUpdateTickRef = useRef(0);
   const rubbleMoundRefs = useRef<Array<THREE.Group | null>>([]);
+
+  // Precomputed flat instance tables for all building tier cornices, corner pillars, and ground awnings!
+  const {tierInstMeta, tierSlotMap, awningInstMeta, awningSlotMap} = useMemo(() => {
+    const tiers: Array<{
+      bIdx: number;
+      ti: number;
+      x: number;
+      yMid: number;
+      z: number;
+      tw: number;
+      td: number;
+      tierH: number;
+      color: string;
+    }> = [];
+    const slotMap: number[][] = [];
+    const awnings: Array<{
+      bIdx: number;
+      x: number;
+      y: number;
+      z: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      color: string;
+    }> = [];
+    const awnMap: number[][] = [];
+
+    CITY_LAYOUT.buildings.forEach((b, bIdx) => {
+      const tierCount = b.tierCount;
+      const tierH = b.h / tierCount;
+      const arch = b.archStyle;
+      const trimCol =
+        arch === 'concreteMidrise'
+          ? '#8d867d'
+          : arch === 'twinSpire'
+            ? '#151926'
+            : '#364357';
+      const bSlots: number[] = [];
+      for (let ti = 0; ti < tierCount; ti++) {
+        const isTop = ti === tierCount - 1;
+        const setback =
+          arch === 'cyberTower'
+            ? ti >= tierCount - 2
+              ? 0.72
+              : ti >= Math.floor(tierCount * 0.5)
+                ? 0.86
+                : 1.0
+            : arch === 'twinSpire' && isTop
+              ? 0.88
+              : 1.0;
+        const tw = b.w * setback;
+        const td = b.d * setback;
+        const yMid = (ti + 0.5) * tierH;
+        bSlots.push(tiers.length);
+        tiers.push({bIdx, ti, x: b.x, yMid, z: b.z, tw, td, tierH, color: trimCol});
+
+        if (ti === 0) {
+          const awnCol = b.awningColor ?? '#1d4ed8';
+          const aIdx1 = awnings.length;
+          awnings.push({
+            bIdx,
+            x: b.x,
+            y: yMid + tierH * 0.14,
+            z: b.z + td * 0.5 + 1.55,
+            sx: tw * 0.66,
+            sy: 0.42,
+            sz: 3.1,
+            color: awnCol,
+          });
+          const aIdx2 = awnings.length;
+          awnings.push({
+            bIdx,
+            x: b.x,
+            y: yMid + tierH * 0.14,
+            z: b.z - td * 0.5 - 1.55,
+            sx: tw * 0.66,
+            sy: 0.42,
+            sz: 3.1,
+            color: awnCol,
+          });
+          awnMap[bIdx] = [aIdx1, aIdx2];
+        }
+      }
+      slotMap.push(bSlots);
+    });
+    return {
+      tierInstMeta: tiers,
+      tierSlotMap: slotMap,
+      awningInstMeta: awnings,
+      awningSlotMap: awnMap,
+    };
+  }, []);
+  const tierVisFlagsRef = useRef<Uint8Array>(new Uint8Array(tierInstMeta.length).fill(1));
+  const awningVisFlagsRef = useRef<Uint8Array>(new Uint8Array(awningInstMeta.length).fill(1));
 
   const cityDustSeeds = useMemo(
     () =>
@@ -362,36 +722,217 @@ export const ProceduralCity = React.memo(function ProceduralCity({
       dustMotesRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. MODULAR 5-TO-8 TIER BUILDING SHATTER SYNC + 90-UNIT SHADOW-CASTING CULLING!
+    // 2. MODULAR 5-TO-8 TIER BUILDING SHATTER SYNC + LAZY INTERIOR SKELETON REVEAL + 90u SHADOW CULL!
     shadowUpdateTickRef.current += delta;
     const refreshShadows = shadowUpdateTickRef.current >= 0.25;
     if (refreshShadows) shadowUpdateTickRef.current = 0;
     const px = playerPosRef?.current ? playerPosRef.current.x : 0;
     const pz = playerPosRef?.current ? playerPosRef.current.z : 0;
-    const shadowsEnabled = graphicsQuality !== 'fast';
+    const shadowsEnabled = resolveGraphicsBudget(graphicsQuality, isSoftwareGl).shadowsEnabled;
     const shadowRangeSq = 90 * 90;
 
     const buildings = CITY_LAYOUT.buildings;
+    const cornMesh = tierCornicesRef.current;
+    const pillMesh = tierPillarsRef.current;
+    const awnMesh = awningsRef.current;
+    const visFlags = tierVisFlagsRef.current;
+    const awnFlags = awningVisFlagsRef.current;
+    let tierInstDirty = false;
+    let awnInstDirty = false;
+
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
       const st = BUILDING_STRUCTURES[i];
       const bGrp = buildingGroupRefs.current[i];
+      const skelGrp = buildingSkeletonRefs.current[i];
       const rGrp = rubbleMoundRefs.current[i];
       const tierRefs = buildingTierRefs.current[i];
+      const bSlots = tierSlotMap[i];
       if (!st || !bGrp || !rGrp) continue;
 
       if (st.collapsed) {
         bGrp.visible = false;
+        bGrp.position.set(b.x, 0, b.z);
+        bGrp.rotation.set(0, 0, 0);
+        if (skelGrp) {
+          skelGrp.visible = false;
+          skelGrp.scale.set(1, 1, 1);
+        }
         rGrp.visible = true;
         rGrp.scale.set(1, 1, 1);
-      } else {
-        bGrp.visible = true;
-        rGrp.visible = false;
+        if (bSlots) {
+          for (let ti = 0; ti < bSlots.length; ti++) {
+            const slotIdx = bSlots[ti];
+            if (visFlags[slotIdx] !== 0) {
+              visFlags[slotIdx] = 0;
+              tierInstDirty = true;
+              _mDummy.position.set(0, -999, 0);
+              _mDummy.rotation.set(0, 0, 0);
+              _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+              _mDummy.updateMatrix();
+              cornMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+              pillMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+            }
+          }
+        }
+        const aSlots = awningSlotMap[i];
+        if (aSlots && awnMesh) {
+          for (const aIdx of aSlots) {
+            if (awnFlags[aIdx] !== 0) {
+              awnFlags[aIdx] = 0;
+              awnInstDirty = true;
+              _mDummy.position.set(0, -999, 0);
+              _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+              _mDummy.updateMatrix();
+              awnMesh.setMatrixAt(aIdx, _mDummy.matrix);
+            }
+          }
+        }
+      } else if (st.collapsing) {
+        const pose = evaluateTowerFallPose(
+          st.collapseElapsed,
+          b.h,
+          st.tierCount,
+          st.breakTierIdx,
+          st.tiltDirX,
+          st.tiltDirZ,
+        );
+        bGrp.visible = pose.towerVisible;
+        bGrp.position.set(b.x + pose.offsetX, pose.offsetY, b.z + pose.offsetZ);
+        bGrp.rotation.set(pose.rotX, 0, pose.rotZ);
+
+        if (skelGrp) {
+          skelGrp.visible = pose.skelVisible;
+          skelGrp.scale.set(1, pose.skelScaleY, 1);
+        }
+
+        rGrp.visible = pose.rubbleVisible;
+        if (pose.rubbleVisible) {
+          rGrp.scale.set(1, pose.rubbleScaleY, 1);
+        }
+
+        const tierH = b.h / st.tierCount;
         if (tierRefs) {
           for (let ti = 0; ti < tierRefs.length; ti++) {
             const tm = tierRefs[ti];
-            if (tm) tm.visible = st.tierIntact[ti] !== false;
+            const tp = pose.tiers[ti];
+            if (!tm || !tp) continue;
+            const yMid = (ti + 0.5) * tierH;
+            // Crack open the fault tier cleanly after initial shudder so interior steel girders snap into view!
+            const crackedOpen = ti === st.breakTierIdx && st.collapseElapsed > 0.24;
+            tm.visible = tp.visible && !crackedOpen;
+            tm.position.set(tp.slideX, yMid + tp.yOffset, tp.slideZ);
+            tm.rotation.set(tp.rotX, tp.rotY, tp.rotZ);
+            tm.scale.set(tp.scaleX, tp.scaleY, tp.scaleZ);
           }
+        }
+
+        // Immediately hide static instanced exterior cornices, corner pillars & awnings so zero floating artifacts remain
+        if (bSlots) {
+          for (let ti = 0; ti < bSlots.length; ti++) {
+            const slotIdx = bSlots[ti];
+            if (visFlags[slotIdx] !== 0) {
+              visFlags[slotIdx] = 0;
+              tierInstDirty = true;
+              _mDummy.position.set(0, -999, 0);
+              _mDummy.rotation.set(0, 0, 0);
+              _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+              _mDummy.updateMatrix();
+              cornMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+              pillMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+            }
+          }
+        }
+        const aSlots = awningSlotMap[i];
+        if (aSlots && awnMesh) {
+          for (const aIdx of aSlots) {
+            if (awnFlags[aIdx] !== 0) {
+              awnFlags[aIdx] = 0;
+              awnInstDirty = true;
+              _mDummy.position.set(0, -999, 0);
+              _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+              _mDummy.updateMatrix();
+              awnMesh.setMatrixAt(aIdx, _mDummy.matrix);
+            }
+          }
+        }
+      } else {
+        bGrp.visible = true;
+        bGrp.position.set(b.x, 0, b.z);
+        bGrp.rotation.set(0, 0, 0);
+        rGrp.visible = false;
+        let anyBreached = false;
+        const tierH = b.h / st.tierCount;
+        if (tierRefs) {
+          for (let ti = 0; ti < tierRefs.length; ti++) {
+            const intact = st.tierIntact[ti] !== false;
+            if (!intact) anyBreached = true;
+            const tm = tierRefs[ti];
+            if (tm) {
+              tm.visible = intact;
+              const yMid = (ti + 0.5) * tierH;
+              if (tm.position.x !== 0 || tm.position.y !== yMid || tm.position.z !== 0) {
+                tm.position.set(0, yMid, 0);
+                tm.rotation.set(0, 0, 0);
+                tm.scale.set(1, 1, 1);
+              }
+            }
+            const slotIdx = bSlots ? bSlots[ti] : -1;
+            if (slotIdx >= 0) {
+              const want = intact ? 1 : 0;
+              if (visFlags[slotIdx] !== want) {
+                visFlags[slotIdx] = want;
+                tierInstDirty = true;
+                if (want === 1) {
+                  const meta = tierInstMeta[slotIdx];
+                  _mDummy.rotation.set(0, 0, 0);
+                  _mDummy.position.set(meta.x, meta.yMid - meta.tierH * 0.5 + 0.28, meta.z);
+                  _mDummy.scale.set(meta.tw + 0.45, 0.54, meta.td + 0.45);
+                  _mDummy.updateMatrix();
+                  cornMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+                  _mDummy.position.set(meta.x, meta.yMid, meta.z);
+                  _mDummy.scale.set(meta.tw, meta.tierH, meta.td);
+                  _mDummy.updateMatrix();
+                  pillMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+                } else {
+                  _mDummy.position.set(0, -999, 0);
+                  _mDummy.rotation.set(0, 0, 0);
+                  _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+                  _mDummy.updateMatrix();
+                  cornMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+                  pillMesh?.setMatrixAt(slotIdx, _mDummy.matrix);
+                }
+              }
+            }
+          }
+        }
+        const aSlots = awningSlotMap[i];
+        const groundIntact = st.tierIntact[0] !== false ? 1 : 0;
+        if (aSlots && awnMesh) {
+          for (const aIdx of aSlots) {
+            if (awnFlags[aIdx] !== groundIntact) {
+              awnFlags[aIdx] = groundIntact;
+              awnInstDirty = true;
+              if (groundIntact === 1) {
+                const am = awningInstMeta[aIdx];
+                _mDummy.position.set(am.x, am.y, am.z);
+                _mDummy.rotation.set(0, 0, 0);
+                _mDummy.scale.set(am.sx, am.sy, am.sz);
+                _mDummy.updateMatrix();
+                awnMesh.setMatrixAt(aIdx, _mDummy.matrix);
+              } else {
+                _mDummy.position.set(0, -999, 0);
+                _mDummy.scale.set(0.0001, 0.0001, 0.0001);
+                _mDummy.updateMatrix();
+                awnMesh.setMatrixAt(aIdx, _mDummy.matrix);
+              }
+            }
+          }
+        }
+        // Only render hollow interior girders/slabs/lights once a building tier is actually breached!
+        if (skelGrp) {
+          skelGrp.visible = anyBreached;
+          skelGrp.scale.set(1, 1, 1);
         }
         if (refreshShadows) {
           const dx = b.x - px;
@@ -406,6 +947,13 @@ export const ProceduralCity = React.memo(function ProceduralCity({
           }
         }
       }
+    }
+    if (tierInstDirty) {
+      if (cornMesh) cornMesh.instanceMatrix.needsUpdate = true;
+      if (pillMesh) pillMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (awnInstDirty && awnMesh) {
+      awnMesh.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -457,6 +1005,22 @@ export const ProceduralCity = React.memo(function ProceduralCity({
       dashedLaneData: dashes,
       crosswalkData: crosses,
     };
+  }, []);
+
+  const skylineRing = useMemo(() => {
+    const items: Array<{x: number; z: number; w: number; h: number; d: number}> = [];
+    for (let i = 0; i < 40; i++) {
+      const ang = (i / 40) * Math.PI * 2;
+      const dist = CITY_HALF_EXTENT + 75 + (i % 3) * 22;
+      items.push({
+        x: Math.cos(ang) * dist,
+        z: Math.sin(ang) * dist,
+        w: 22 + (i % 4) * 7,
+        h: 40 + ((i * 31) % 85),
+        d: 22 + ((i + 2) % 4) * 7,
+      });
+    }
+    return items;
   }, []);
 
   useEffect(() => {
@@ -527,23 +1091,57 @@ export const ProceduralCity = React.memo(function ProceduralCity({
       });
       hvacBoxesRef.current.instanceMatrix.needsUpdate = true;
     }
-  }, [crosswalkData, dashedLaneData, yellowStripeData]);
 
-  const skylineRing = useMemo(() => {
-    const items: Array<{x: number; z: number; w: number; h: number; d: number}> = [];
-    for (let i = 0; i < 40; i++) {
-      const ang = (i / 40) * Math.PI * 2;
-      const dist = CITY_HALF_EXTENT + 75 + (i % 3) * 22;
-      items.push({
-        x: Math.cos(ang) * dist,
-        z: Math.sin(ang) * dist,
-        w: 22 + (i % 4) * 7,
-        h: 40 + ((i * 31) % 85),
-        d: 22 + ((i + 2) % 4) * 7,
+    if (skylineRingRef.current) {
+      skylineRing.forEach((s, i) => {
+        _mDummy.position.set(s.x, s.h / 2, s.z);
+        _mDummy.rotation.set(0, 0, 0);
+        _mDummy.scale.set(s.w, s.h, s.d);
+        _mDummy.updateMatrix();
+        skylineRingRef.current!.setMatrixAt(i, _mDummy.matrix);
       });
+      skylineRingRef.current.instanceMatrix.needsUpdate = true;
     }
-    return items;
-  }, []);
+
+    // Populate Instanced Building Cornices, Corner Pillars & Ground Awnings (cuts ~550+ draw calls!)
+    const tmpCol = new THREE.Color();
+    if (tierCornicesRef.current && tierPillarsRef.current) {
+      tierInstMeta.forEach((meta, i) => {
+        _mDummy.rotation.set(0, 0, 0);
+        _mDummy.position.set(meta.x, meta.yMid - meta.tierH * 0.5 + 0.28, meta.z);
+        _mDummy.scale.set(meta.tw + 0.45, 0.54, meta.td + 0.45);
+        _mDummy.updateMatrix();
+        tierCornicesRef.current!.setMatrixAt(i, _mDummy.matrix);
+        tmpCol.set(meta.color);
+        tierCornicesRef.current!.setColorAt(i, tmpCol);
+
+        _mDummy.position.set(meta.x, meta.yMid, meta.z);
+        _mDummy.scale.set(meta.tw, meta.tierH, meta.td);
+        _mDummy.updateMatrix();
+        tierPillarsRef.current!.setMatrixAt(i, _mDummy.matrix);
+        tierPillarsRef.current!.setColorAt(i, tmpCol);
+      });
+      tierCornicesRef.current.instanceMatrix.needsUpdate = true;
+      if (tierCornicesRef.current.instanceColor) tierCornicesRef.current.instanceColor.needsUpdate = true;
+      tierPillarsRef.current.instanceMatrix.needsUpdate = true;
+      if (tierPillarsRef.current.instanceColor) tierPillarsRef.current.instanceColor.needsUpdate = true;
+    }
+    if (awningsRef.current) {
+      awningInstMeta.forEach((am, i) => {
+        _mDummy.position.set(am.x, am.y, am.z);
+        _mDummy.rotation.set(0, 0, 0);
+        _mDummy.scale.set(am.sx, am.sy, am.sz);
+        _mDummy.updateMatrix();
+        awningsRef.current!.setMatrixAt(i, _mDummy.matrix);
+        tmpCol.set(am.color);
+        awningsRef.current!.setColorAt(i, tmpCol);
+      });
+      awningsRef.current.instanceMatrix.needsUpdate = true;
+      if (awningsRef.current.instanceColor) awningsRef.current.instanceColor.needsUpdate = true;
+    }
+  }, [awningInstMeta, crosswalkData, dashedLaneData, skylineRing, tierInstMeta, yellowStripeData]);
+
+  const shadowsAllowed = resolveGraphicsBudget(graphicsQuality, isSoftwareGl).shadowsEnabled;
 
   return (
     <group>
@@ -566,27 +1164,42 @@ export const ProceduralCity = React.memo(function ProceduralCity({
       </mesh>
 
       {/* Solid Dark Underground Bedrock Backing Beneath Sunken 3D Pits + Outer Ground Skirt */}
-      <mesh position={[0, -3.7, 0]} receiveShadow>
-        <boxGeometry args={[920, 0.6, 920]} />
-        <meshStandardMaterial color="#090c12" roughness={0.98} metalness={0.05} />
-      </mesh>
+      <mesh
+        position={[0, -3.7, 0]}
+        scale={[920, 0.6, 920]}
+        geometry={shared.unitBoxGeo}
+        material={shared.bedrockMat}
+        receiveShadow
+      />
       {/* Outer Horizon Ground Ring Outside 420x420 Carved Arena */}
-      <mesh position={[0, -0.02, -335]} receiveShadow>
-        <boxGeometry args={[920, 0.1, 250]} />
-        <meshStandardMaterial color="#171b24" roughness={0.92} />
-      </mesh>
-      <mesh position={[0, -0.02, 335]} receiveShadow>
-        <boxGeometry args={[920, 0.1, 250]} />
-        <meshStandardMaterial color="#171b24" roughness={0.92} />
-      </mesh>
-      <mesh position={[-335, -0.02, 0]} receiveShadow>
-        <boxGeometry args={[250, 0.1, 420]} />
-        <meshStandardMaterial color="#171b24" roughness={0.92} />
-      </mesh>
-      <mesh position={[335, -0.02, 0]} receiveShadow>
-        <boxGeometry args={[250, 0.1, 420]} />
-        <meshStandardMaterial color="#171b24" roughness={0.92} />
-      </mesh>
+      <mesh
+        position={[0, -0.02, -335]}
+        scale={[920, 0.1, 250]}
+        geometry={shared.unitBoxGeo}
+        material={shared.outerGroundMat}
+        receiveShadow
+      />
+      <mesh
+        position={[0, -0.02, 335]}
+        scale={[920, 0.1, 250]}
+        geometry={shared.unitBoxGeo}
+        material={shared.outerGroundMat}
+        receiveShadow
+      />
+      <mesh
+        position={[-335, -0.02, 0]}
+        scale={[250, 0.1, 420]}
+        geometry={shared.unitBoxGeo}
+        material={shared.outerGroundMat}
+        receiveShadow
+      />
+      <mesh
+        position={[335, -0.02, 0]}
+        scale={[250, 0.1, 420]}
+        geometry={shared.unitBoxGeo}
+        material={shared.outerGroundMat}
+        receiveShadow
+      />
 
       {/* Ambient Drifting City Dust Motes Catching Streetlights */}
       <instancedMesh
@@ -657,7 +1270,7 @@ export const ProceduralCity = React.memo(function ProceduralCity({
         </mesh>
       </group>
 
-      {/* 5 DISTINCT CITY ARCHITECTURAL STYLES — MODULAR 5-TO-8 TIER SHATTERABLE BUILDINGS! */}
+      {/* 5 DISTINCT CITY ARCHITECTURAL STYLES — MODULAR 5-TO-8 TIER SHATTERABLE BUILDINGS (Pooled Geo/Mat + Lazy Interiors)! */}
       {CITY_LAYOUT.buildings.map((b, bIdx) => {
         const rubbleH = BUILDING_STRUCTURES[bIdx]?.rubbleHeight ?? 3.2;
         const tierCount = b.tierCount;
@@ -675,6 +1288,18 @@ export const ProceduralCity = React.memo(function ProceduralCity({
                 ? [0, bbY, -b.d / 2 - 0.28]
                 : [-b.w / 2 - 0.28, bbY, 0];
         const bbRotY = (bbSide * Math.PI) / 2;
+        const styleKey =
+          arch === 'concreteMidrise'
+            ? 'concreteMidrise'
+            : arch === 'twinSpire'
+              ? 'twinSpire'
+              : 'default';
+        const ledgeMat = shared.ledgeMats[styleKey];
+        const colMat = shared.colMats[styleKey];
+        const trimBasicMat = shared.trimBasicCache.get(b.roofTrimColor)!;
+        const trimEmissiveMat = shared.trimEmissiveCache.get(b.roofTrimColor)!;
+        const awningMat = shared.awningCache.get(b.awningColor ?? '#1d4ed8')!;
+        const rubbleRad = Math.min(b.w, b.d);
 
         return (
           <React.Fragment key={b.id}>
@@ -683,9 +1308,12 @@ export const ProceduralCity = React.memo(function ProceduralCity({
                 buildingGroupRefs.current[bIdx] = el;
               }}
               position={[b.x, 0, b.z]}>
-              {/* TRUE HOLLOW INTERIOR STRUCTURAL SKELETON: Steel I-Beams, Concrete Support Pillars, Story Floor Slabs & Glowing Ceiling Fixtures! */}
-              <group>
-                {/* 4 Full-Height Perimeter Steel I-Beam Girders + 2 Interior Concrete Support Pillars */}
+              {/* TRUE HOLLOW INTERIOR STRUCTURAL SKELETON (Hidden until first tier breach to save ~700 draw calls!) */}
+              <group
+                ref={(el) => {
+                  buildingSkeletonRefs.current[bIdx] = el;
+                }}
+                visible={false}>
                 {[
                   [-b.w * 0.42, -b.d * 0.42, 0.82],
                   [b.w * 0.42, -b.d * 0.42, 0.82],
@@ -694,39 +1322,38 @@ export const ProceduralCity = React.memo(function ProceduralCity({
                   [-b.w * 0.18, 0, 1.15],
                   [b.w * 0.18, 0, 1.15],
                 ].map(([gx, gz, gw], gi) => (
-                  <mesh key={`gcol-${bIdx}-${gi}`} position={[gx, b.h * 0.48, gz]}>
-                    <boxGeometry args={[gw, b.h * 0.96, gw]} />
-                    <meshStandardMaterial
-                      color={gi < 4 ? '#1b2230' : '#475569'}
-                      roughness={gi < 4 ? 0.44 : 0.88}
-                      metalness={gi < 4 ? 0.84 : 0.14}
-                    />
-                  </mesh>
+                  <mesh
+                    key={`gcol-${bIdx}-${gi}`}
+                    position={[gx, b.h * 0.48, gz]}
+                    scale={[gw, b.h * 0.96, gw]}
+                    geometry={shared.unitBoxGeo}
+                    material={gi < 4 ? shared.steelGirderMat : shared.concretePillarMat}
+                  />
                 ))}
-                {/* Exposed Floor Slabs, Horizontal Cross-Girders & Glowing Interior Ceiling Fixtures at Every Story! */}
                 {Array.from({length: tierCount}, (_, si) => {
                   const floorY = si * tierH + 0.32;
                   const ceilY = (si + 1) * tierH - 0.35;
                   return (
                     <group key={`skel-fl-${bIdx}-${si}`}>
-                      <mesh position={[0, floorY, 0]} receiveShadow>
-                        <boxGeometry args={[b.w * 0.88, 0.56, b.d * 0.88]} />
-                        <meshStandardMaterial color="#333c4c" roughness={0.92} metalness={0.12} />
-                      </mesh>
-                      {/* Glowing Interior Office Light Strip visible inside hollowed breached floors! */}
-                      <mesh position={[0, ceilY, 0]}>
-                        <boxGeometry args={[b.w * 0.54, 0.16, 0.62]} />
-                        <meshBasicMaterial
-                          color={si % 2 === 0 ? '#fef3c7' : '#bae6fd'}
-                          toneMapped={false}
-                        />
-                      </mesh>
+                      <mesh
+                        position={[0, floorY, 0]}
+                        scale={[b.w * 0.88, 0.56, b.d * 0.88]}
+                        geometry={shared.unitBoxGeo}
+                        material={shared.floorSlabMat}
+                        receiveShadow
+                      />
+                      <mesh
+                        position={[0, ceilY, 0]}
+                        scale={[b.w * 0.54, 0.16, 0.62]}
+                        geometry={shared.unitBoxGeo}
+                        material={si % 2 === 0 ? shared.ceilWarmMat : shared.ceilCoolMat}
+                      />
                     </group>
                   );
                 })}
               </group>
 
-              {/* Stack of 5 to 8 Multi-Layered Architectural Exterior Floor Tiers (Protruding Columns, Cornice Ledges & Recessed Glass Panels!) */}
+              {/* Stack of 5 to 8 Multi-Layered Architectural Exterior Floor Tiers */}
               {Array.from({length: tierCount}, (_, ti) => {
                 const yMid = (ti + 0.5) * tierH;
                 const isGround = ti === 0;
@@ -743,12 +1370,6 @@ export const ProceduralCity = React.memo(function ProceduralCity({
                       : 1.0;
                 const tw = b.w * setback;
                 const td = b.d * setback;
-                const colColor =
-                  arch === 'concreteMidrise'
-                    ? '#8d867d'
-                    : arch === 'twinSpire'
-                      ? '#151926'
-                      : '#364357';
 
                 return (
                   <group
@@ -759,211 +1380,157 @@ export const ProceduralCity = React.memo(function ProceduralCity({
                       }
                     }}
                     position={[0, yMid, 0]}>
-                    {/* Recessed Dark Reflective Curtain-Wall / Facade Core (shadows culled beyond 90u!) */}
+                    {/* Recessed Dark Reflective Curtain-Wall / Facade Core */}
                     <mesh
                       ref={(el) => {
                         if (buildingShadowMeshesRef.current[bIdx]) {
                           buildingShadowMeshesRef.current[bIdx][ti] = el;
                         }
                       }}
-                      castShadow={graphicsQuality !== 'fast'}
+                      scale={[tw - 0.55, tierH - 0.52, td - 0.55]}
+                      castShadow={shadowsAllowed}
                       receiveShadow
+                      geometry={shared.unitBoxGeo}
                       material={
                         isGround
                           ? storefrontMat
                           : buildingMaterials[b.paletteIdx % buildingMaterials.length]
-                      }>
-                      <boxGeometry args={[tw - 0.55, tierH - 0.52, td - 0.55]} />
-                    </mesh>
+                      }
+                    />
 
-                    {/* Protruding Concrete / Steel Horizontal Floor Cornice Ledge Between Every Story */}
-                    <mesh position={[0, -tierH * 0.5 + 0.28, 0]} receiveShadow>
-                      <boxGeometry args={[tw + 0.45, 0.54, td + 0.45]} />
-                      <meshStandardMaterial color={colColor} roughness={0.78} metalness={0.28} />
-                    </mesh>
-
-                    {/* 4 Protruding Structural Corner Columns on Every Story */}
-                    {[
-                      [-tw * 0.48, -td * 0.48],
-                      [tw * 0.48, -td * 0.48],
-                      [-tw * 0.48, td * 0.48],
-                      [tw * 0.48, td * 0.48],
-                    ].map(([cx, cz], ci) => (
+                    {/* Architectural Style-Specific Exterior Accents (Rendered on inner arena-adjacent ring to keep far perimeter fog fast!) */}
+                    {Math.hypot(b.x, b.z) < 138 && arch === 'glassTower' && !isGround && (
                       <mesh
-                        key={`pcol-${ti}-${ci}`}
-                        position={[cx, 0, cz]}
-                        rotation={[0, arch === 'twinSpire' ? Math.PI / 4 : 0, 0]}>
-                        <boxGeometry
-                          args={[
-                            arch === 'twinSpire' ? 1.65 : 1.15,
-                            tierH,
-                            arch === 'twinSpire' ? 1.65 : 1.15,
-                          ]}
+                        position={[0, -tierH * 0.42, 0]}
+                        scale={[tw + 0.55, 0.22, td + 0.55]}
+                        geometry={shared.unitBoxGeo}
+                        material={shared.glassTrimMat}
+                      />
+                    )}
+
+                    {Math.hypot(b.x, b.z) < 138 && arch === 'cyberTower' && (
+                      <>
+                        <mesh
+                          position={[tw * 0.5 + 0.18, 0, td * 0.3]}
+                          scale={[0.26, tierH * 0.78, 0.9]}
+                          geometry={shared.unitBoxGeo}
+                          material={trimBasicMat}
                         />
-                        <meshStandardMaterial
-                          color={colColor}
-                          roughness={arch === 'concreteMidrise' ? 0.86 : 0.36}
-                          metalness={arch === 'twinSpire' ? 0.86 : 0.42}
+                        <mesh
+                          position={[-tw * 0.5 - 0.18, 0, -td * 0.3]}
+                          scale={[0.26, tierH * 0.78, 0.9]}
+                          geometry={shared.unitBoxGeo}
+                          material={shared.cyberMagentaMat}
                         />
-                      </mesh>
-                    ))}
-
-                    {/* Ground-Floor Lobby Portal Frame & Entrance Canopies */}
-                    {isGround && (
-                      <>
-                        <mesh position={[0, tierH * 0.14, td * 0.5 + 1.55]}>
-                          <boxGeometry args={[tw * 0.66, 0.42, 3.1]} />
-                          <meshStandardMaterial color={b.awningColor ?? '#1d4ed8'} roughness={0.48} />
-                        </mesh>
-                        <mesh position={[0, tierH * 0.14, -td * 0.5 - 1.55]}>
-                          <boxGeometry args={[tw * 0.66, 0.42, 3.1]} />
-                          <meshStandardMaterial color={b.awningColor ?? '#1d4ed8'} roughness={0.48} />
-                        </mesh>
                       </>
                     )}
 
-                    {/* Architectural Style-Specific Exterior Accents */}
-                    {arch === 'glassTower' && !isGround && (
-                      <mesh position={[0, -tierH * 0.42, 0]}>
-                        <boxGeometry args={[tw + 0.55, 0.22, td + 0.55]} />
-                        <meshBasicMaterial color="#38bdf8" transparent opacity={0.62} toneMapped={false} />
-                      </mesh>
+                    {Math.hypot(b.x, b.z) < 138 && arch === 'concreteMidrise' && !isGround && (
+                      <mesh
+                        position={[0, -tierH * 0.36, 0]}
+                        scale={[tw + 1.25, 0.44, td + 1.25]}
+                        geometry={shared.unitBoxGeo}
+                        material={shared.concreteAccentMat}
+                      />
                     )}
 
-                    {arch === 'cyberTower' && (
-                      <>
-                        <mesh position={[tw * 0.5 + 0.18, 0, td * 0.3]}>
-                          <boxGeometry args={[0.26, tierH * 0.78, 0.9]} />
-                          <meshBasicMaterial color={b.roofTrimColor} toneMapped={false} />
-                        </mesh>
-                        <mesh position={[-tw * 0.5 - 0.18, 0, -td * 0.3]}>
-                          <boxGeometry args={[0.26, tierH * 0.78, 0.9]} />
-                          <meshBasicMaterial color="#e879f9" toneMapped={false} />
-                        </mesh>
-                      </>
+                    {Math.hypot(b.x, b.z) < 138 && arch === 'twinSpire' && (
+                      <mesh
+                        scale={[tw, tierH, td]}
+                        geometry={shared.fourSpireNeonGeo}
+                        material={trimBasicMat}
+                      />
                     )}
 
-                    {arch === 'concreteMidrise' && !isGround && (
-                      <mesh position={[0, -tierH * 0.36, 0]}>
-                        <boxGeometry args={[tw + 1.25, 0.44, td + 1.25]} />
-                        <meshStandardMaterial color="#64748b" roughness={0.86} metalness={0.18} />
-                      </mesh>
-                    )}
-
-                    {arch === 'twinSpire' && (
-                      <>
-                        {[
-                          [-tw * 0.51, -td * 0.51],
-                          [tw * 0.51, -td * 0.51],
-                          [-tw * 0.51, td * 0.51],
-                          [tw * 0.51, td * 0.51],
-                        ].map(([ex, ez], ei) => (
-                          <mesh key={`exst-${ti}-${ei}`} position={[ex, 0, ez]}>
-                            <boxGeometry args={[0.24, tierH * 0.92, 0.24]} />
-                            <meshBasicMaterial color={b.roofTrimColor} toneMapped={false} />
-                          </mesh>
-                        ))}
-                      </>
-                    )}
-
-                    {/* Top-Tier Detailed Rooftop (Raised Parapet Walls, Helipads, Water Towers, Skylights & Antennas!) */}
+                    {/* Top-Tier Detailed Rooftop (Merged Parapet Frame, Helipads, Water Towers, Skylights & Antennas) */}
                     {isTop && (
                       <group position={[0, tierH * 0.5, 0]}>
                         <mesh
                           position={[0, 0.08, 0]}
+                          scale={[tw - 0.45, 0.16, td - 0.45]}
                           receiveShadow
-                          material={b.hasHelipad ? rooftopHelipadMat : rooftopGravelMat}>
-                          <boxGeometry args={[tw - 0.45, 0.16, td - 0.45]} />
-                        </mesh>
-                        {/* 4 Raised Rooftop Parapet Perimeter Walls */}
-                        <mesh position={[0, 0.55, td * 0.48]}>
-                          <boxGeometry args={[tw + 0.2, 1.0, 0.48]} />
-                          <meshStandardMaterial color={colColor} roughness={0.8} />
-                        </mesh>
-                        <mesh position={[0, 0.55, -td * 0.48]}>
-                          <boxGeometry args={[tw + 0.2, 1.0, 0.48]} />
-                          <meshStandardMaterial color={colColor} roughness={0.8} />
-                        </mesh>
-                        <mesh position={[tw * 0.48, 0.55, 0]}>
-                          <boxGeometry args={[0.48, 1.0, td + 0.2]} />
-                          <meshStandardMaterial color={colColor} roughness={0.8} />
-                        </mesh>
-                        <mesh position={[-tw * 0.48, 0.55, 0]}>
-                          <boxGeometry args={[0.48, 1.0, td + 0.2]} />
-                          <meshStandardMaterial color={colColor} roughness={0.8} />
-                        </mesh>
-                        <mesh position={[0, -0.18, 0]}>
-                          <boxGeometry args={[tw + 0.3, 0.32, td + 0.3]} />
-                          <meshStandardMaterial
-                            color={b.roofTrimColor}
-                            emissive={b.roofTrimColor}
-                            emissiveIntensity={1.6}
-                            toneMapped={false}
-                          />
-                        </mesh>
+                          geometry={shared.unitBoxGeo}
+                          material={b.hasHelipad ? rooftopHelipadMat : rooftopGravelMat}
+                        />
+                        {/* 4 Raised Rooftop Parapet Perimeter Walls Merged into 1 Draw Call */}
+                        <mesh
+                          scale={[tw, 1, td]}
+                          geometry={shared.parapetFrameGeo}
+                          material={ledgeMat}
+                        />
+                        <mesh
+                          position={[0, -0.18, 0]}
+                          scale={[tw + 0.3, 0.32, td + 0.3]}
+                          geometry={shared.unitBoxGeo}
+                          material={trimEmissiveMat}
+                        />
 
                         {arch === 'glassTower' && (
                           <group position={[tw * 0.26, 0.16, td * 0.26]}>
-                            <mesh position={[0, 5.4, 0]}>
-                              <cylinderGeometry args={[0.08, 0.24, 10.8, 6]} />
-                              <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.25} />
-                            </mesh>
-                            <mesh position={[0, 11.0, 0]}>
-                              <sphereGeometry args={[0.52, 8, 8]} />
+                            <mesh
+                              position={[0, 5.4, 0]}
+                              scale={[0.16, 10.8, 0.16]}
+                              geometry={shared.unitCylGeo}
+                              material={shared.antennaMetalMat}
+                            />
+                            <mesh position={[0, 11.0, 0]} scale={[0.52, 0.52, 0.52]} geometry={shared.unitSphereGeo}>
                               <meshBasicMaterial ref={beaconMatRef} color="#ff3b5c" toneMapped={false} />
                             </mesh>
                           </group>
                         )}
 
                         {arch === 'concreteMidrise' && (
-                          /* Rooftop Cylindrical Water Tower on Stilts */
                           <group position={[tw * 0.24, 0.16, -td * 0.22]}>
-                            <mesh position={[0, 3.6, 0]} castShadow>
-                              <cylinderGeometry args={[2.1, 2.1, 3.2, 12]} />
-                              <meshStandardMaterial color="#785842" roughness={0.85} />
-                            </mesh>
-                            <mesh position={[0, 5.7, 0]}>
-                              <coneGeometry args={[2.25, 1.4, 12]} />
-                              <meshStandardMaterial color="#334155" roughness={0.7} />
-                            </mesh>
+                            <mesh
+                              position={[0, 3.6, 0]}
+                              scale={[2.1, 3.2, 2.1]}
+                              castShadow={shadowsAllowed}
+                              geometry={shared.unitCylGeo}
+                              material={shared.waterTowerWoodMat}
+                            />
+                            <mesh
+                              position={[0, 5.7, 0]}
+                              scale={[2.25, 1.4, 2.25]}
+                              geometry={shared.unitConeGeo}
+                              material={shared.waterTowerCapMat}
+                            />
                             {[-1.2, 1.2].map((lx, li) => (
-                              <mesh key={`wtl-${li}`} position={[lx, 1.1, 0]}>
-                                <boxGeometry args={[0.26, 2.2, 0.26]} />
-                                <meshStandardMaterial color="#1e293b" metalness={0.75} />
-                              </mesh>
+                              <mesh
+                                key={`wtl-${li}`}
+                                position={[lx, 1.1, 0]}
+                                scale={[0.26, 2.2, 0.26]}
+                                geometry={shared.unitBoxGeo}
+                                material={shared.waterTowerLegMat}
+                              />
                             ))}
                           </group>
                         )}
 
                         {arch === 'commercialPlaza' && (
-                          /* Arched Translucent Rooftop Skylight */
-                          <mesh position={[0, 1.8, 0]} rotation={[0, 0, Math.PI / 2]}>
-                            <cylinderGeometry args={[tw * 0.26, tw * 0.26, td * 0.62, 14, 1, false, 0, Math.PI]} />
-                            <meshStandardMaterial
-                              color="#bae6fd"
-                              emissive="#38bdf8"
-                              emissiveIntensity={0.65}
-                              transparent
-                              opacity={0.74}
-                              metalness={0.85}
-                              roughness={0.14}
-                            />
+                          <mesh
+                            position={[0, 1.8, 0]}
+                            rotation={[0, 0, Math.PI / 2]}
+                            material={shared.skylightMat}>
+                            <cylinderGeometry args={[tw * 0.26, tw * 0.26, td * 0.62, 12, 1, false, 0, Math.PI]} />
                           </mesh>
                         )}
 
                         {arch === 'twinSpire' && (
-                          /* Twin Exoskeleton Rooftop Spires */
                           <>
                             {[-tw * 0.24, tw * 0.24].map((sx, si) => (
                               <group key={`tsp-${si}`} position={[sx, 0.16, 0]}>
-                                <mesh position={[0, 7.2, 0]}>
-                                  <cylinderGeometry args={[0.1, 0.45, 14.4, 6]} />
-                                  <meshStandardMaterial color="#94a3b8" metalness={0.86} roughness={0.22} />
-                                </mesh>
-                                <mesh position={[0, 14.6, 0]}>
-                                  <sphereGeometry args={[0.48, 8, 8]} />
-                                  <meshBasicMaterial color={b.roofTrimColor} toneMapped={false} />
-                                </mesh>
+                                <mesh
+                                  position={[0, 7.2, 0]}
+                                  scale={[0.26, 14.4, 0.26]}
+                                  geometry={shared.unitCylGeo}
+                                  material={shared.spireMetalMat}
+                                />
+                                <mesh
+                                  position={[0, 14.6, 0]}
+                                  scale={[0.48, 0.48, 0.48]}
+                                  geometry={shared.unitSphereGeo}
+                                  material={trimBasicMat}
+                                />
                               </group>
                             ))}
                           </>
@@ -977,10 +1544,12 @@ export const ProceduralCity = React.memo(function ProceduralCity({
               {/* Rooftop / Facade Neon Holo-Billboard */}
               {b.hasBillboard && (
                 <group position={bbPos} rotation={[0, bbRotY, 0]}>
-                  <mesh position={[0, 0, -0.09]}>
-                    <boxGeometry args={[bbWidth + 0.35, 3.6, 0.16]} />
-                    <meshStandardMaterial color="#1e293b" metalness={0.75} roughness={0.35} />
-                  </mesh>
+                  <mesh
+                    position={[0, 0, -0.09]}
+                    scale={[bbWidth + 0.35, 3.6, 0.16]}
+                    geometry={shared.unitBoxGeo}
+                    material={shared.billboardFrameMat}
+                  />
                   <mesh
                     material={
                       billboardMaterials[
@@ -993,64 +1562,107 @@ export const ProceduralCity = React.memo(function ProceduralCity({
               )}
             </group>
 
-            {/* Permanent Jagged 3D Rubble Mound, Bent Steel I-Beams & Broken Concrete Slabs (Revealed on Shatter Collapse!) */}
+            {/* Permanent Sculpted Jagged 3D Rubble Heap, Chiseled Concrete Boulders, Fractured Slabs & Twisted Steel I-Beams */}
             <group
               ref={(el) => {
                 rubbleMoundRefs.current[bIdx] = el;
               }}
               position={[b.x, 0, b.z]}
               visible={false}>
-              <mesh position={[0, rubbleH * 0.44, 0]} receiveShadow castShadow>
-                <cylinderGeometry
-                  args={[
-                    Math.min(b.w, b.d) * 0.4,
-                    Math.min(b.w, b.d) * 0.58,
-                    rubbleH * 0.92,
-                    9,
-                  ]}
-                />
-                <meshStandardMaterial color="#2f3744" roughness={0.96} metalness={0.08} />
-              </mesh>
+              <mesh
+                position={[0, rubbleH * 0.46, 0]}
+                scale={[rubbleRad * 1.08, rubbleH, rubbleRad * 1.08]}
+                geometry={shared.rubbleBaseGeo}
+                material={shared.rubbleBaseMat}
+                receiveShadow
+                castShadow={shadowsAllowed}
+              />
               {[
-                [-b.w * 0.22, rubbleH * 0.65, -b.d * 0.16, 0.35, 0.4, -0.28, b.w * 0.46, 0.85, b.d * 0.38],
-                [b.w * 0.2, rubbleH * 0.58, b.d * 0.18, -0.42, 0.8, 0.32, b.w * 0.44, 0.8, b.d * 0.36],
-                [b.w * 0.14, rubbleH * 0.82, -b.d * 0.2, 0.25, -0.6, 0.44, b.w * 0.34, 0.72, b.d * 0.32],
-                [-b.w * 0.18, rubbleH * 0.52, b.d * 0.22, -0.28, 1.1, -0.36, b.w * 0.38, 0.78, b.d * 0.34],
+                [-b.w * 0.24, rubbleH * 0.62, -b.d * 0.18, 0.38, 0.42, -0.32, b.w * 0.44, 0.92, b.d * 0.36],
+                [b.w * 0.22, rubbleH * 0.56, b.d * 0.19, -0.44, 0.85, 0.34, b.w * 0.42, 0.86, b.d * 0.34],
+                [b.w * 0.12, rubbleH * 0.84, -b.d * 0.16, 0.28, -0.64, 0.46, b.w * 0.32, 0.78, b.d * 0.3],
+                [-b.w * 0.19, rubbleH * 0.48, b.d * 0.24, -0.32, 1.15, -0.38, b.w * 0.36, 0.82, b.d * 0.32],
+                [0.04 * b.w, rubbleH * 0.32, b.d * 0.38, 0.52, 0.25, 0.18, b.w * 0.3, 0.7, b.d * 0.26],
               ].map((sl, si) => (
                 <mesh
                   key={`rslab-${bIdx}-${si}`}
                   position={[sl[0], sl[1], sl[2]]}
                   rotation={[sl[3], sl[4], sl[5]]}
-                  castShadow
-                  receiveShadow>
-                  <boxGeometry args={[sl[6], sl[7], sl[8]]} />
-                  <meshStandardMaterial
-                    color={si % 2 === 0 ? '#475569' : '#1e293b'}
-                    roughness={0.94}
-                    metalness={0.12}
-                  />
-                </mesh>
+                  scale={[sl[6], sl[7], sl[8]]}
+                  geometry={AssetCache.fracturedSlabGeo}
+                  material={si % 2 === 0 ? shared.rubbleSlabLightMat : shared.rubbleSlabDarkMat}
+                  castShadow={shadowsAllowed}
+                  receiveShadow
+                />
               ))}
+              {/* Chiseled Craggy Concrete Boulders ringing the debris skirt */}
               {[
-                [-b.w * 0.14, rubbleH + 1.5, -b.d * 0.1, 0.42, 0.2, -0.55],
-                [b.w * 0.18, rubbleH + 1.9, b.d * 0.12, -0.52, 0.6, 0.38],
-                [0, rubbleH + 2.2, -b.d * 0.18, 0.62, -0.3, 0.28],
-                [-b.w * 0.2, rubbleH + 1.3, b.d * 0.16, -0.35, 1.0, -0.48],
-                [b.w * 0.08, rubbleH + 1.7, 0.08, 0.22, 0.8, 0.64],
+                [-b.w * 0.42, 0.95, b.d * 0.18, 0.4, 1.2, 0.3, 2.3, 1.65, 2.1],
+                [b.w * 0.38, 1.05, -b.d * 0.24, -0.5, 0.6, 0.9, 2.5, 1.85, 2.2],
+                [b.w * 0.18, 0.85, b.d * 0.42, 0.7, -0.8, 0.2, 2.1, 1.45, 1.95],
+                [-b.w * 0.26, 1.2, -b.d * 0.38, -0.3, 1.7, -0.6, 2.4, 1.75, 2.15],
+                [0, rubbleH * 0.96, 0.05, 0.6, 0.3, -0.4, 2.2, 1.7, 2.0],
+              ].map((rk, ri) => (
+                <mesh
+                  key={`rrock-${bIdx}-${ri}`}
+                  position={[rk[0], rk[1], rk[2]]}
+                  rotation={[rk[3], rk[4], rk[5]]}
+                  scale={[rk[6], rk[7], rk[8]]}
+                  geometry={AssetCache.chiseledRockGeo}
+                  material={ri % 2 === 0 ? shared.rubbleSlabDarkMat : shared.rubbleSlabLightMat}
+                  castShadow={shadowsAllowed}
+                  receiveShadow
+                />
+              ))}
+              {/* Jagged Bent Exposed Steel I-Beams & Rebar Protruding from Wreckage */}
+              {[
+                [-b.w * 0.16, rubbleH + 1.6, -b.d * 0.1, 0.44, 0.2, -0.58],
+                [b.w * 0.2, rubbleH + 2.0, b.d * 0.14, -0.54, 0.6, 0.42],
+                [0, rubbleH + 2.4, -b.d * 0.18, 0.65, -0.32, 0.28],
+                [-b.w * 0.22, rubbleH + 1.35, b.d * 0.18, -0.38, 1.05, -0.52],
+                [b.w * 0.08, rubbleH + 1.8, 0.08, 0.24, 0.82, 0.66],
+                [-b.w * 0.06, rubbleH + 1.1, b.d * 0.28, 0.72, -0.55, 0.34],
               ].map((bm, bi) => (
                 <mesh
                   key={`rbeam-${bIdx}-${bi}`}
                   position={[bm[0], bm[1], bm[2]]}
                   rotation={[bm[3], bm[4], bm[5]]}
-                  castShadow>
-                  <boxGeometry args={[0.45, 6.6, 0.45]} />
-                  <meshStandardMaterial color="#181c26" roughness={0.48} metalness={0.84} />
-                </mesh>
+                  scale={[0.42, 7.2, 0.42]}
+                  geometry={shared.unitBoxGeo}
+                  material={shared.rubbleBeamMat}
+                  castShadow={shadowsAllowed}
+                />
               ))}
             </group>
           </React.Fragment>
         );
       })}
+
+      {/* Globally Instanced Building Floor Cornices, Corner Pillars & Lobby Awnings (3 draw calls for the ENTIRE city!) */}
+      <instancedMesh
+        ref={tierCornicesRef}
+        args={[shared.unitBoxGeo, undefined, Math.max(1, tierInstMeta.length)]}
+        castShadow={false}
+        receiveShadow
+        frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.78} metalness={0.28} />
+      </instancedMesh>
+      <instancedMesh
+        ref={tierPillarsRef}
+        args={[shared.fourPillarsStdGeo, undefined, Math.max(1, tierInstMeta.length)]}
+        castShadow={false}
+        receiveShadow={false}
+        frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.42} metalness={0.45} />
+      </instancedMesh>
+      <instancedMesh
+        ref={awningsRef}
+        args={[shared.unitBoxGeo, undefined, Math.max(1, awningInstMeta.length)]}
+        castShadow={false}
+        receiveShadow={false}
+        frustumCulled={false}>
+        <meshStandardMaterial color="#ffffff" roughness={0.5} metalness={0.12} />
+      </instancedMesh>
 
       {/* Instanced Streetlamps & Rooftop HVAC Units (shadows OFF on small decorative props!) */}
       <instancedMesh
@@ -1078,13 +1690,16 @@ export const ProceduralCity = React.memo(function ProceduralCity({
         <meshStandardMaterial color="#64748b" roughness={0.62} metalness={0.48} />
       </instancedMesh>
 
-      {/* Distant Outer Skyline Silhouette Ring */}
-      {skylineRing.map((s, idx) => (
-        <mesh key={`sky-${idx}`} position={[s.x, s.h / 2, s.z]}>
-          <boxGeometry args={[s.w, s.h, s.d]} />
-          <meshStandardMaterial color="#352a4d" roughness={0.95} />
-        </mesh>
-      ))}
+      {/* Instanced Distant Outer Skyline Silhouette Ring (40 draw calls -> 1) */}
+      <instancedMesh
+        ref={skylineRingRef}
+        args={[undefined, undefined, skylineRing.length]}
+        castShadow={false}
+        receiveShadow={false}
+        frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#352a4d" roughness={0.95} />
+      </instancedMesh>
     </group>
   );
 });

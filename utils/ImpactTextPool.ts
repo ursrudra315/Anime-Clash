@@ -8,18 +8,21 @@ export type ImpactWord =
   | 'SHING!'
   | 'ZAP!'
   | 'VROOOM!'
-  | 'CLANG!';
-
-const WORDS: readonly ImpactWord[] = [
-  'SMASH!',
-  'KRACK!',
-  'BOOM!',
-  'SLASH!',
-  'SHING!',
-  'ZAP!',
-  'VROOOM!',
-  'CLANG!',
-];
+  | 'CLANG!'
+  | 'SERIOUS!'
+  | 'BARRAGE!'
+  | 'METEOR!'
+  | 'KAMEHAMEHA!'
+  | 'CLONE RUSH!'
+  | 'SHURIKEN!'
+  | 'GATLING!'
+  | 'RED ROC!'
+  | 'LAPSE BLUE!'
+  | 'PURPLE!'
+  | 'ONI GIRI!'
+  | 'ENMA SLASH!'
+  | 'AWAKENED!'
+  | 'CRAAAASH!';
 
 const WORD_STYLES: Record<ImpactWord, {fill: string; grad: string}> = {
   'SMASH!': {fill: '#fde047', grad: '#f97316'},
@@ -30,6 +33,20 @@ const WORD_STYLES: Record<ImpactWord, {fill: string; grad: string}> = {
   'ZAP!': {fill: '#f0abfc', grad: '#a855f7'},
   'VROOOM!': {fill: '#bae6fd', grad: '#38bdf8'},
   'CLANG!': {fill: '#ffffff', grad: '#fbbf24'},
+  'SERIOUS!': {fill: '#fff7d6', grad: '#ef4444'},
+  'BARRAGE!': {fill: '#fef08a', grad: '#f97316'},
+  'METEOR!': {fill: '#fef08a', grad: '#38bdf8'},
+  'KAMEHAMEHA!': {fill: '#e0f2fe', grad: '#0284c7'},
+  'CLONE RUSH!': {fill: '#ffedd5', grad: '#f97316'},
+  'SHURIKEN!': {fill: '#cffafe', grad: '#06b6d4'},
+  'GATLING!': {fill: '#ffe4e6', grad: '#e11d48'},
+  'RED ROC!': {fill: '#fef08a', grad: '#dc2626'},
+  'LAPSE BLUE!': {fill: '#e0f2fe', grad: '#0ea5e9'},
+  'PURPLE!': {fill: '#f5d0fe', grad: '#9333ea'},
+  'ONI GIRI!': {fill: '#d1fae5', grad: '#10b981'},
+  'ENMA SLASH!': {fill: '#e9d5ff', grad: '#10b981'},
+  'AWAKENED!': {fill: '#ffffff', grad: '#f59e0b'},
+  'CRAAAASH!': {fill: '#fef08a', grad: '#ea580c'},
 };
 
 interface TextSlot {
@@ -53,21 +70,17 @@ const MAX_IMPACT_SPRITES = 14;
  */
 export class ImpactTextPool {
   public readonly rootGroup = new THREE.Group();
-  private readonly textures: Record<ImpactWord, THREE.CanvasTexture>;
+  private readonly textures: Partial<Record<ImpactWord, THREE.CanvasTexture>> = {};
   private readonly slots: TextSlot[] = [];
   private cursor = 0;
 
   constructor() {
     this.rootGroup.name = 'ImpactTextPool';
-    const map = {} as Record<ImpactWord, THREE.CanvasTexture>;
-    for (const word of WORDS) {
-      map[word] = this.buildWordTexture(word);
-    }
-    this.textures = map;
+    const initialTex = this.getWordTexture('SMASH!');
 
     for (let i = 0; i < MAX_IMPACT_SPRITES; i++) {
       const mat = new THREE.SpriteMaterial({
-        map: this.textures['SMASH!'],
+        map: initialTex,
         transparent: true,
         opacity: 0,
         depthTest: false,
@@ -93,6 +106,14 @@ export class ImpactTextPool {
     }
   }
 
+  private getWordTexture(word: ImpactWord): THREE.CanvasTexture {
+    const existing = this.textures[word];
+    if (existing) return existing;
+    const built = this.buildWordTexture(word);
+    this.textures[word] = built;
+    return built;
+  }
+
   private buildWordTexture(word: ImpactWord): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 512;
@@ -103,34 +124,35 @@ export class ImpactTextPool {
     ctx.clearRect(0, 0, 512, 256);
     ctx.save();
     ctx.translate(256, 128);
-    ctx.rotate(-0.14);
+    ctx.rotate(-0.12);
 
     // Jagged comic starburst backing
     ctx.beginPath();
     const spikes = 14;
     for (let i = 0; i < spikes * 2; i++) {
       const ang = (i / (spikes * 2)) * Math.PI * 2;
-      const rx = i % 2 === 0 ? 225 : 145;
-      const ry = i % 2 === 0 ? 94 : 56;
+      const rx = i % 2 === 0 ? 236 : 152;
+      const ry = i % 2 === 0 ? 96 : 58;
       const px = Math.cos(ang) * rx;
       const py = Math.sin(ang) * ry;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.fillStyle = 'rgba(10, 8, 20, 0.72)';
+    ctx.fillStyle = 'rgba(10, 8, 20, 0.78)';
     ctx.fill();
     ctx.strokeStyle = st.grad;
     ctx.lineWidth = 6;
     ctx.stroke();
 
-    // Tilted bold comic font with thick black outline
-    ctx.font = 'italic 900 94px "Orbitron", "Impact", sans-serif';
+    // Auto-scale tilted bold comic font so longer anime move names fit cleanly inside starburst
+    const fontSize = word.length >= 10 ? 58 : word.length >= 8 ? 72 : 94;
+    ctx.font = `italic 900 ${fontSize}px "Orbitron", "Impact", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#05040a';
-    ctx.lineWidth = 22;
+    ctx.lineWidth = word.length >= 10 ? 16 : 22;
     ctx.strokeText(word, 0, 4);
 
     const gr = ctx.createLinearGradient(0, -48, 0, 48);
@@ -157,7 +179,7 @@ export class ImpactTextPool {
     slot.baseScale = scale;
     slot.maxLife = 0.62;
     slot.life = slot.maxLife;
-    slot.mat.map = this.textures[word];
+    slot.mat.map = this.getWordTexture(word);
     slot.mat.opacity = 1;
     slot.mat.needsUpdate = true;
     slot.sprite.visible = true;
@@ -192,7 +214,7 @@ export class ImpactTextPool {
   }
 
   public dispose(): void {
-    Object.values(this.textures).forEach((t) => t.dispose());
+    Object.values(this.textures).forEach((t) => t?.dispose());
     this.slots.forEach((s) => s.mat.dispose());
   }
 }

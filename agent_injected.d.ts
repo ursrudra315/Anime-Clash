@@ -154,9 +154,13 @@ declare module 'three' {
     export type SpriteMaterial = any;
     export type TubeGeometry = any;
     export type DataTexture = any;
+    export type WebGLRenderTarget = any;
   }
   export = THREE;
 }
+declare module 'three/addons/*';
+declare module 'node:test';
+declare module 'node:assert/strict';
 
 declare module 'react/jsx-runtime' {
   import { ReactNode } from 'react';

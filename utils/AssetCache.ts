@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  createChiseledRockGeometry,
+  createFracturedSlabGeometry,
+  createJaggedRubbleMoundGeometry,
+  createRealisticRockTexturePack,
+} from './realisticRocks';
 
 function createSoftFlameWispTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -129,18 +135,36 @@ function createShockwaveRingTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 256);
 
-  // Razor-sharp bright white leading edge feathering smoothly inward into soft translucent air distortion!
-  const gr = ctx.createRadialGradient(128, 128, 42, 128, 128, 126);
+  // Outer razor-sharp supersonic Mach leading-edge ring + secondary inner compression ripple!
+  const gr = ctx.createRadialGradient(128, 128, 36, 128, 128, 126);
   gr.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  gr.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)');
-  gr.addColorStop(0.76, 'rgba(255, 255, 255, 0.56)');
-  gr.addColorStop(0.9, 'rgba(255, 255, 255, 1)');
-  gr.addColorStop(0.96, 'rgba(255, 255, 255, 0.85)');
+  gr.addColorStop(0.42, 'rgba(255, 255, 255, 0.08)');
+  gr.addColorStop(0.56, 'rgba(255, 255, 255, 0.42)');
+  gr.addColorStop(0.66, 'rgba(255, 255, 255, 0.12)');
+  gr.addColorStop(0.8, 'rgba(255, 255, 255, 0.62)');
+  gr.addColorStop(0.91, 'rgba(255, 255, 255, 1)');
+  gr.addColorStop(0.96, 'rgba(255, 255, 255, 0.88)');
   gr.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gr;
   ctx.beginPath();
   ctx.arc(128, 128, 126, 0, Math.PI * 2);
   ctx.fill();
+
+  // Crisp anime radial sonic burst streaks emanating inward from the shock rim
+  ctx.save();
+  ctx.translate(128, 128);
+  for (let i = 0; i < 36; i++) {
+    const ang = (i / 36) * Math.PI * 2;
+    const innerR = 64 + (i % 3) * 14;
+    const outerR = 118 + (i % 2) * 5;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.24)';
+    ctx.lineWidth = i % 3 === 0 ? 2.2 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(ang) * innerR, Math.sin(ang) * innerR);
+    ctx.lineTo(Math.cos(ang) * outerR, Math.sin(ang) * outerR);
+    ctx.stroke();
+  }
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.flipY = true;
@@ -316,10 +340,14 @@ class SharedAssetCache {
   public readonly unitPlane = new THREE.PlaneGeometry(1, 1);
   public readonly unitDodeca = new THREE.DodecahedronGeometry(0.5, 0);
   public readonly unitIcosa = new THREE.IcosahedronGeometry(0.74, 1);
+  public readonly chiseledRockGeo = createChiseledRockGeometry(17, 0.56, 1);
+  public readonly fracturedSlabGeo = createFracturedSlabGeometry(41);
+  public readonly jaggedRubbleMoundGeo = createJaggedRubbleMoundGeometry(73);
   public readonly unitRing = new THREE.RingGeometry(0.76, 1.0, 24);
   public readonly contactShadowGeo = new THREE.CircleGeometry(1.0, 16);
 
-  // Pre-generated Procedural Elemental VFX CanvasTextures (created ONCE at startup!)
+  // Pre-generated Procedural Elemental VFX & PBR Rock CanvasTextures (created ONCE at startup!)
+  public readonly rockTextures = createRealisticRockTexturePack();
   public readonly flameWispTex = createSoftFlameWispTexture();
   public readonly cloudPuffTex = createTurbulentCloudPuffTexture();
   public readonly emberSparkTex = createSharpEmberSparkTexture();

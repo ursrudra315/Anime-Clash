@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {enqueueRoadCarve, resetRoadCarves} from '../cityBuilder';
 import {AssetCache} from './AssetCache';
+import {REALISTIC_ROCK_PALETTE} from './realisticRocks';
 
 const MAX_DECALS = 260;
 const MAX_DEBRIS = 2000;
@@ -11,7 +12,7 @@ const MAX_GLASS_SHARDS = 320;
 const MAX_REBARS = 260;
 const MAX_CONDUITS = 40;
 const MAX_BUILDING_SLABS = 420;
-const MAX_GRAVITY_PEBBLES = 28;
+const MAX_GRAVITY_PEBBLES = 12;
 
 interface ConduitPitSlot {
   active: boolean;
@@ -490,13 +491,18 @@ export class DestructionManager {
       });
     }
 
-    // 2. Allocate Persistent 3D Asphalt Slabs & Jagged Rubble Chunks (InstancedMesh, shadows OFF for 60 FPS!)
-    const debrisGeo = new THREE.DodecahedronGeometry(0.55, 0);
+    // 2. Allocate Persistent Chiseled 3D Fractured Concrete & Granite Boulders (InstancedMesh, shadows OFF for 60 FPS!)
     const debrisMat = new THREE.MeshStandardMaterial({
-      roughness: 0.9,
+      color: '#ffffff',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.24,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.92,
       metalness: 0.08,
+      flatShading: true,
     });
-    this.debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
+    this.debrisMesh = new THREE.InstancedMesh(AssetCache.chiseledRockGeo, debrisMat, MAX_DEBRIS);
     this.debrisMesh.castShadow = false;
     this.debrisMesh.receiveShadow = false;
     this.debrisMesh.frustumCulled = false;
@@ -721,14 +727,19 @@ export class DestructionManager {
     this.pitWallMesh.instanceMatrix.needsUpdate = true;
     this.conduitPipeMesh.instanceMatrix.needsUpdate = true;
 
-    // 6d. Solid Independent 3D Building Slabs, Broken Floor Chunks & Girder Beams (Real Shatter Physics!)
-    const slabGeo = new THREE.BoxGeometry(1, 1, 1);
+    // 6d. Solid Independent Chipped & Fractured 3D Building Slabs, Broken Floor Chunks & Girder Beams
     const slabMat = new THREE.MeshStandardMaterial({
-      roughness: 0.82,
-      metalness: 0.24,
+      color: '#ffffff',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.22,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.88,
+      metalness: 0.16,
+      flatShading: true,
     });
     this.buildingSlabMesh = new THREE.InstancedMesh(
-      slabGeo,
+      AssetCache.fracturedSlabGeo,
       slabMat,
       MAX_BUILDING_SLABS,
     );
@@ -756,20 +767,23 @@ export class DestructionManager {
         sx: 2,
         sy: 1,
         sz: 2,
-        color: '#334155',
+        color: '#525864',
       });
       this.buildingSlabMesh.setMatrixAt(i, _dmDummy.matrix);
     }
     this.buildingSlabMesh.instanceMatrix.needsUpdate = true;
 
-    // 7. Gravity-Lift Floating Pebbles (for Solaris Starlight Cannon charge windup!)
-    const pebbleGeo = new THREE.DodecahedronGeometry(0.2, 0);
+    // 7. Gravity-Lift Chiseled Stone Pebbles (focused only on Ultimate charge windups!)
     const pebbleMat = new THREE.MeshStandardMaterial({
-      color: '#64748b',
-      roughness: 0.9,
+      color: '#7c8490',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.18,
+      roughness: 0.92,
+      flatShading: true,
     });
     this.pebbleMesh = new THREE.InstancedMesh(
-      pebbleGeo,
+      AssetCache.chiseledRockGeo,
       pebbleMat,
       MAX_GRAVITY_PEBBLES,
     );
@@ -1301,6 +1315,93 @@ export class DestructionManager {
     this.spawnFlyingRubble(bx + tx * 6, 4.5, bz + tz * 6, 36, 24);
   }
 
+  /**
+   * MID-AIR STRUCTURAL SHEAR BURST: Erupts tumbling concrete slabs, flashing electrical sparks,
+   * reflective glass curtains, and pressurized dust jets along a skyscraper's diagonal fracture seam.
+   */
+  public spawnCollapseSeamBurst(
+    bx: number,
+    seamY: number,
+    bz: number,
+    bw: number,
+    bd: number,
+    dirX: number,
+    dirZ: number,
+    facadeColor = '#334155',
+  ): void {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const dx = dirX / len;
+    const dz = dirZ / len;
+    for (let i = 0; i < 12; i++) {
+      const sl = this.nextBuildingSlab();
+      const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      sl.active = true;
+      sl.settled = false;
+      sl.matrixSynced = false;
+      sl.x = bx + Math.cos(ang) * bw * 0.42;
+      sl.y = Math.max(2.2, seamY + (Math.random() - 0.5) * 3.8);
+      sl.z = bz + Math.sin(ang) * bd * 0.42;
+      const spd = 8 + Math.random() * 14;
+      sl.vx = Math.cos(ang) * spd + dx * 10;
+      sl.vy = 2 + Math.random() * 9;
+      sl.vz = Math.sin(ang) * spd + dz * 10;
+      sl.rx = Math.random() * 6;
+      sl.ry = Math.random() * 6;
+      sl.rz = Math.random() * 6;
+      sl.avx = (Math.random() - 0.5) * 7.5;
+      sl.avy = (Math.random() - 0.5) * 7.5;
+      sl.avz = (Math.random() - 0.5) * 7.5;
+      const isBeam = i % 4 === 0;
+      sl.sx = isBeam ? 0.55 : 1.8 + Math.random() * 2.6;
+      sl.sy = isBeam ? 5.2 + Math.random() * 3.4 : 0.8 + Math.random() * 1.5;
+      sl.sz = isBeam ? 0.55 : 1.4 + Math.random() * 2.2;
+      sl.color = isBeam ? '#141821' : i % 2 === 0 ? facadeColor : '#64748b';
+    }
+    this.spawnGlassShards(bx + dx * bw * 0.45, seamY, bz + dz * bd * 0.45, dx, dz, 26);
+    this.spawnEmbers(bx + dx * bw * 0.35, seamY, bz + dz * bd * 0.35, 18, '#fbbf24', 24);
+    this.spawnDustCloud(bx, seamY, bz, 12, 3.8, '#cbd5e1', dx * 4.5, dz * 4.5);
+  }
+
+  /**
+   * PYROCLASTIC GROUND DUST WAVE: Sweeping 360° ground-hugging concrete dust surge that rolls
+   * outward across the street when a collapsing skyscraper slams into the asphalt!
+   */
+  public spawnPyroclasticDustWave(
+    x: number,
+    z: number,
+    radius = 16,
+    dirX = 1,
+    dirZ = 0,
+  ): void {
+    const len = Math.hypot(dirX, dirZ) || 1;
+    const dx = dirX / len;
+    const dz = dirZ / len;
+    const count = 26;
+    let spawned = 0;
+    for (let i = 0; i < this.dustPuffs.length && spawned < count; i++) {
+      const p = this.dustPuffs[i];
+      if (p.active) continue;
+      const ang = (spawned / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const outX = Math.cos(ang);
+      const outZ = Math.sin(ang);
+      const forwardBoost = Math.max(0, outX * dx + outZ * dz) * 10;
+      const spd = 11 + Math.random() * 9 + forwardBoost;
+      p.active = true;
+      p.x = x + outX * (radius * 0.28 + Math.random() * 2.8);
+      p.y = 1.0 + Math.random() * 2.4;
+      p.z = z + outZ * (radius * 0.28 + Math.random() * 2.8);
+      p.vx = outX * spd + dx * 4.5;
+      p.vy = 1.2 + Math.random() * 2.8;
+      p.vz = outZ * spd + dz * 4.5;
+      p.startSize = 3.2 + Math.random() * 2.2;
+      p.endSize = 9.5 + Math.random() * 5.2;
+      p.maxLife = 3.6 + Math.random() * 2.0;
+      p.life = p.maxLife;
+      p.color = spawned % 3 === 0 ? '#64748b' : spawned % 3 === 1 ? '#94a3b8' : '#cbd5e1';
+      spawned++;
+    }
+  }
+
   /** Spawns physical jagged asphalt/concrete rubble chunks that fly, bounce, tumble & settle permanently. */
   public spawnFlyingRubble(
     x: number,
@@ -1329,12 +1430,11 @@ export class DestructionManager {
       d.avx = (Math.random() - 0.5) * 14;
       d.avy = (Math.random() - 0.5) * 14;
       d.avz = (Math.random() - 0.5) * 14;
-      const s = 0.42 + Math.random() * 0.68;
-      d.sx = s * (0.8 + Math.random() * 0.6);
-      d.sy = s * (0.35 + Math.random() * 0.45);
-      d.sz = s * (0.8 + Math.random() * 0.6);
-      d.color =
-        i % 3 === 0 ? '#1e2430' : i % 3 === 1 ? '#475569' : '#64748b';
+      const s = 0.48 + Math.random() * 0.86;
+      d.sx = s * (0.85 + Math.random() * 0.65);
+      d.sy = s * (0.48 + Math.random() * 0.58);
+      d.sz = s * (0.82 + Math.random() * 0.65);
+      d.color = REALISTIC_ROCK_PALETTE[i % REALISTIC_ROCK_PALETTE.length];
     }
   }
 
@@ -2026,7 +2126,6 @@ export class DestructionManager {
       d.baseMat.dispose();
       d.glowMat.dispose();
     });
-    this.debrisMesh.geometry.dispose();
     (this.debrisMesh.material as THREE.Material).dispose();
     (this.dustMesh.material as THREE.Material).dispose();
     (this.emberMesh.material as THREE.Material).dispose();
@@ -2040,9 +2139,7 @@ export class DestructionManager {
     (this.pitWallMesh.material as THREE.Material).dispose();
     this.conduitPipeMesh.geometry.dispose();
     (this.conduitPipeMesh.material as THREE.Material).dispose();
-    this.buildingSlabMesh.geometry.dispose();
     (this.buildingSlabMesh.material as THREE.Material).dispose();
-    this.pebbleMesh.geometry.dispose();
     (this.pebbleMesh.material as THREE.Material).dispose();
   }
 }

@@ -87,15 +87,13 @@ export const CharacterSelectOverlay = React.memo(function CharacterSelectOverlay
     lastX: 0,
   });
 
-  // Resolve portrait URL: uploaded custom -> static /portraits/<id>.png -> procedural canvas fallback
+  // Resolve portrait URL: uploaded custom -> procedural canvas portrait (zero 404s)
   const resolvePortrait = useCallback(
     (id: HeroId) => {
       if (customPortraits[id]) return customPortraits[id]!;
-      const staticUrl = HERO_PORTRAIT_FILES[id];
-      if (!failedStaticUrls[id]) return staticUrl;
       return heroPortraits[id];
     },
-    [customPortraits, failedStaticUrls, heroPortraits],
+    [customPortraits, heroPortraits],
   );
 
   // Keep 3D stage informed about P2 visibility & focused spotlight slot
@@ -635,7 +633,7 @@ export const CharacterSelectOverlay = React.memo(function CharacterSelectOverlay
       {/* MIDDLE ROW: TRANSPARENT GLASS P1 & P2 FIGHTER DOSSIER PANELS (Open Center Leaves 3D Fighters Unobstructed!) */}
       <div className="flex-1 min-h-0 flex items-start justify-between px-3 sm:px-6 pt-1 sm:pt-3 pointer-events-none gap-2">
         {/* TOP-LEFT DOSSIER: P1 MAIN FIGHTER */}
-        <div className="w-[46%] sm:w-72 md:w-80 bg-slate-950/55 backdrop-blur-md border-l-4 border-y border-r border-white/15 rounded-r-xl p-2.5 sm:p-3.5 shadow-2xl space-y-2 [@media(max-height:450px)]:p-2"
+        <div className="w-[46%] sm:w-72 md:w-80 bg-slate-950/88 border-l-4 border-y border-r border-white/15 rounded-r-xl p-2.5 sm:p-3.5 shadow-2xl space-y-2 [@media(max-height:450px)]:p-2"
           style={{borderLeftColor: p1Def.accentColor}}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -719,8 +717,8 @@ export const CharacterSelectOverlay = React.memo(function CharacterSelectOverlay
 
         {/* TOP-RIGHT DOSSIER: P2 PARTNER ALLY (Appears live once P1 locked, or previews current duo partner) */}
         <div
-          className={`w-[46%] sm:w-72 md:w-80 bg-slate-950/55 backdrop-blur-md border-r-4 border-y border-l border-white/15 rounded-l-xl p-2.5 sm:p-3.5 shadow-2xl space-y-2 transition-all duration-300 [@media(max-height:450px)]:p-2 ${
-            p1Locked ? 'opacity-100 translate-x-0' : 'opacity-45 translate-x-1'
+          className={`w-[46%] sm:w-72 md:w-80 bg-slate-950/88 border-r-4 border-y border-l border-white/15 rounded-l-xl p-2.5 sm:p-3.5 shadow-2xl space-y-2 transition-all duration-300 [@media(max-height:450px)]:p-2 ${
+            p1Locked ? 'opacity-100 translate-x-0' : 'opacity-50 translate-x-1'
           }`}
           style={{borderRightColor: p2Def.accentColor}}>
           <div className="text-right">

@@ -3,6 +3,7 @@ import {getGroundHeight} from '../cityBuilder';
 import {AssetCache} from './AssetCache';
 import type {DestructionManager} from './DestructionManager';
 import {gameAudio} from './helper';
+import {REALISTIC_ROCK_PALETTE} from './realisticRocks';
 
 const MAX_LARGE_SLABS = 30; // Strict 30-slab cap: 31st demotes oldest distant slab to lightweight static visual rubble!
 const MAX_SMALL_FRAGMENTS = 220;
@@ -123,13 +124,18 @@ export class DebrisPhysicsManager {
     dummy.scale.set(0, 0, 0);
     dummy.updateMatrix();
 
-    // 30 Large Walkable & Re-Breakable Solid Slabs (shared unitBox geometry!)
+    // 30 Large Walkable & Re-Breakable Chipped Fractured Concrete Slabs (shared fracturedSlabGeo + PBR rock maps!)
     const slabMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
       map: this.slabTex,
-      roughness: 0.86,
-      metalness: 0.18,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.22,
+      roughnessMap: AssetCache.rockTextures.roughness,
+      roughness: 0.88,
+      metalness: 0.14,
+      flatShading: true,
     });
-    this.slabMesh = new THREE.InstancedMesh(AssetCache.unitBox, slabMat, MAX_LARGE_SLABS);
+    this.slabMesh = new THREE.InstancedMesh(AssetCache.fracturedSlabGeo, slabMat, MAX_LARGE_SLABS);
     this.slabMesh.castShadow = false;
     this.slabMesh.receiveShadow = true;
     this.slabMesh.frustumCulled = false;
@@ -164,20 +170,26 @@ export class DebrisPhysicsManager {
         halfX: 1.5,
         halfZ: 1.5,
         topY: 1,
-        baseColor: '#64748b',
+        baseColor: '#6c727c',
         matrixDirty: false,
       });
       this.slabMesh.setMatrixAt(i, dummy.matrix);
-      this.slabMesh.setColorAt(i, color.set('#64748b'));
+      this.slabMesh.setColorAt(i, color.set('#6c727c'));
     }
     this.slabMesh.instanceMatrix.needsUpdate = true;
 
-    // 220 GPU-Instanced Secondary Shatter Concrete Fragments (no shadows!)
+    // 220 GPU-Instanced Secondary Shatter Chiseled Concrete Boulders (no shadows!)
     const fragMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: AssetCache.rockTextures.albedo,
+      bumpMap: AssetCache.rockTextures.bump,
+      bumpScale: 0.24,
+      roughnessMap: AssetCache.rockTextures.roughness,
       roughness: 0.94,
       metalness: 0.08,
+      flatShading: true,
     });
-    this.fragMesh = new THREE.InstancedMesh(AssetCache.unitDodeca, fragMat, MAX_SMALL_FRAGMENTS);
+    this.fragMesh = new THREE.InstancedMesh(AssetCache.chiseledRockGeo, fragMat, MAX_SMALL_FRAGMENTS);
     this.fragMesh.castShadow = false;
     this.fragMesh.receiveShadow = false;
     this.fragMesh.frustumCulled = false;
@@ -416,10 +428,10 @@ export class DebrisPhysicsManager {
           fr.avx = (Math.random() - 0.5) * 14;
           fr.avy = (Math.random() - 0.5) * 14;
           fr.avz = (Math.random() - 0.5) * 14;
-          fr.sx = 0.75 + Math.random() * 0.75;
-          fr.sy = 0.55 + Math.random() * 0.65;
-          fr.sz = 0.75 + Math.random() * 0.75;
-          fr.color = f % 2 === 0 ? col : '#334155';
+          fr.sx = 0.72 + Math.random() * 0.82;
+          fr.sy = 0.52 + Math.random() * 0.68;
+          fr.sz = 0.72 + Math.random() * 0.82;
+          fr.color = f % 3 === 0 ? col : REALISTIC_ROCK_PALETTE[(f + i) % REALISTIC_ROCK_PALETTE.length];
         }
 
         destruction.spawnDustCloud(sx, Math.max(0.5, sy), sz, 6, 1.85, '#94a3b8');

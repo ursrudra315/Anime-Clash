@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type {BossKind} from '../types';
 import {createSeededRandom} from '../utils';
 import {buildKairoRig} from './KairoRigBuilder';
+import {buildIgnisRig, buildKryosRig, buildVoltusRig} from './NewVillainRigs';
 import {buildRyujinRig} from './RyujinRigBuilder';
 import {buildTitanXRig} from './TitanXRigBuilder';
 import {buildVexusRig} from './VexusRigBuilder';
@@ -1791,6 +1792,419 @@ const VexusBossModel = React.memo(function VexusBossModel({
   );
 });
 
+/** VOLTUS — Storm Phantom animated boss model. */
+const VoltusBossModel = React.memo(function VoltusBossModel({
+  animRef,
+}: {
+  animRef: React.MutableRefObject<BossAnimState>;
+}) {
+  const rig = useMemo(() => buildVoltusRig(), []);
+  useEffect(() => () => rig.dispose(), [rig]);
+
+  const enrageAuraRef = useRef<THREE.Group>(null);
+  const superArmorAuraRef = useRef<THREE.Group>(null);
+
+  useFrame((state) => {
+    const a = animRef.current;
+    const t = state.clock.elapsedTime;
+    const isMoving = a.speed > 0.8;
+    const walkPhase = t * 10.5;
+
+    let hipY = 0.96 + Math.sin(t * 4.5) * 0.03;
+    let torsoRotX = isMoving ? 0.24 : 0.08;
+    let torsoRotY = 0;
+    let lX = 0.25;
+    let lZ = 0.22;
+    let lEX = 0.52;
+    let rX = 0.25;
+    let rZ = -0.22;
+    let rEX = 0.52;
+    let lHipX = isMoving ? Math.sin(walkPhase) * 0.72 : 0.06;
+    let rHipX = isMoving ? -Math.sin(walkPhase) * 0.72 : -0.06;
+    let lKneeX = isMoving ? Math.max(0, -Math.cos(walkPhase) * 0.85) : 0.12;
+    let rKneeX = isMoving ? Math.max(0, Math.cos(walkPhase) * 0.85) : 0.12;
+
+    if (a.stunned) {
+      torsoRotX = -0.25;
+      lX = -0.4;
+      rX = -0.4;
+    } else if (a.attackTimer > 0) {
+      if (a.attackKind === 'dash') {
+        hipY = 0.82;
+        torsoRotX = 0.55;
+        lX = -0.8;
+        rX = -0.8;
+        lZ = 0.45;
+        rZ = -0.45;
+      } else if (a.attackKind === 'lightning' || a.attackKind === 'slam') {
+        hipY = 1.08;
+        torsoRotX = -0.18;
+        lX = -2.45;
+        rX = -2.45;
+        lZ = 0.4;
+        rZ = -0.4;
+        lEX = 0.15;
+        rEX = 0.15;
+      } else if (a.attackKind === 'swing1') {
+        torsoRotY = 0.65;
+        rX = -1.65;
+        rZ = -0.5;
+        rEX = 0.2;
+      } else if (a.attackKind === 'swing2') {
+        torsoRotY = -0.65;
+        lX = -1.65;
+        lZ = 0.5;
+        lEX = 0.2;
+      } else {
+        // Twin X-claw cross slash
+        torsoRotX = 0.3;
+        lX = -1.55;
+        rX = -1.55;
+        lZ = -0.35;
+        rZ = 0.35;
+      }
+    } else if (a.royalIntroMode && a.royalIntroMode !== 'none') {
+      hipY = 0.84;
+      torsoRotX = 0.28;
+      lX = -0.6;
+      rX = -0.6;
+      lZ = 0.55;
+      rZ = -0.55;
+    }
+
+    const lr = 0.26;
+    rig.hips.position.y = THREE.MathUtils.lerp(rig.hips.position.y, hipY, lr);
+    rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, torsoRotX, lr);
+    rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, torsoRotY, lr);
+    rig.lShoulder.rotation.x = THREE.MathUtils.lerp(rig.lShoulder.rotation.x, lX, lr);
+    rig.lShoulder.rotation.z = THREE.MathUtils.lerp(rig.lShoulder.rotation.z, lZ, lr);
+    rig.lElbow.rotation.x = THREE.MathUtils.lerp(rig.lElbow.rotation.x, lEX, lr);
+    rig.rShoulder.rotation.x = THREE.MathUtils.lerp(rig.rShoulder.rotation.x, rX, lr);
+    rig.rShoulder.rotation.z = THREE.MathUtils.lerp(rig.rShoulder.rotation.z, rZ, lr);
+    rig.rElbow.rotation.x = THREE.MathUtils.lerp(rig.rElbow.rotation.x, rEX, lr);
+    rig.lHip.rotation.x = THREE.MathUtils.lerp(rig.lHip.rotation.x, lHipX, lr);
+    rig.rHip.rotation.x = THREE.MathUtils.lerp(rig.rHip.rotation.x, rHipX, lr);
+    rig.lKnee.rotation.x = THREE.MathUtils.lerp(rig.lKnee.rotation.x, lKneeX, lr);
+    rig.rKnee.rotation.x = THREE.MathUtils.lerp(rig.rKnee.rotation.x, rKneeX, lr);
+
+    // Tesla coil wing-pylon hover & spin
+    rig.teslaWingsGroup.position.y = 0.62 + Math.sin(t * 7.5) * 0.04;
+    rig.lCoilRing.rotation.z = t * (a.phase2 ? 9.5 : 4.5);
+    rig.rCoilRing.rotation.z = -t * (a.phase2 ? 9.5 : 4.5);
+    const clawScale = a.attackTimer > 0 ? 1.28 : 1.0 + Math.sin(t * 14) * 0.06;
+    rig.lClawGroup.scale.set(1, clawScale, 1);
+    rig.rClawGroup.scale.set(1, clawScale, 1);
+
+    rig.emissiveMat.emissiveIntensity =
+      a.hitFlash > 0.09 ? 4.0 : a.phase2 ? 2.9 + Math.sin(t * 20) * 0.5 : 2.1;
+    rig.armorMat.emissive.set(
+      a.hitFlash > 0.09 ? '#ffffff' : a.superArmor ? '#fbbf24' : '#083344',
+    );
+    rig.armorMat.emissiveIntensity = a.hitFlash > 0.09 ? 2.2 : a.superArmor ? 0.9 : 0.32;
+
+    if (enrageAuraRef.current) {
+      enrageAuraRef.current.visible = a.phase2;
+      if (a.phase2) enrageAuraRef.current.rotation.y = t * 5.2;
+    }
+    if (superArmorAuraRef.current) {
+      superArmorAuraRef.current.visible = Boolean(a.superArmor);
+      if (a.superArmor) superArmorAuraRef.current.rotation.y = -t * 4.0;
+    }
+  });
+
+  return (
+    <group scale={[1.45, 1.45, 1.45]}>
+      <primitive object={rig.root} />
+      <group ref={superArmorAuraRef} position={[0, 1.25, 0]} visible={false}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.3, 0]}>
+          <torusGeometry args={[0.92, 0.05, 6, 20]} />
+          <meshBasicMaterial color="#fde047" toneMapped={false} />
+        </mesh>
+      </group>
+      <group ref={enrageAuraRef} position={[0, 1.25, 0]} visible={false}>
+        <mesh>
+          <coneGeometry args={[1.05, 2.5, 8, 1, true]} />
+          <meshBasicMaterial
+            color="#06b6d4"
+            transparent
+            opacity={0.28}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+});
+
+/** IGNIS — Magma Berserker animated boss model. */
+const IgnisBossModel = React.memo(function IgnisBossModel({
+  animRef,
+}: {
+  animRef: React.MutableRefObject<BossAnimState>;
+}) {
+  const rig = useMemo(() => buildIgnisRig(), []);
+  useEffect(() => () => rig.dispose(), [rig]);
+
+  const enrageAuraRef = useRef<THREE.Group>(null);
+  const superArmorAuraRef = useRef<THREE.Group>(null);
+
+  useFrame((state) => {
+    const a = animRef.current;
+    const t = state.clock.elapsedTime;
+    const isMoving = a.speed > 0.6;
+    const walkPhase = t * 6.8;
+
+    let hipY = 1.0 + Math.abs(Math.sin(t * 2.4)) * 0.03;
+    let torsoRotX = isMoving ? 0.16 : 0.05;
+    let torsoRotY = 0;
+    let lX = 0.15;
+    let lZ = 0.25;
+    let lEX = 0.35;
+    let rX = -0.35;
+    let rZ = -0.25;
+    let rEX = 0.45;
+    let lHipX = isMoving ? Math.sin(walkPhase) * 0.56 : 0.04;
+    let rHipX = isMoving ? -Math.sin(walkPhase) * 0.56 : -0.04;
+    let lKneeX = isMoving ? Math.max(0, -Math.cos(walkPhase) * 0.6) : 0.08;
+    let rKneeX = isMoving ? Math.max(0, Math.cos(walkPhase) * 0.6) : 0.08;
+
+    if (a.stunned) {
+      torsoRotX = -0.22;
+      lX = -0.5;
+      rX = -0.5;
+    } else if (a.attackTimer > 0) {
+      if (a.attackKind === 'slam' || a.attackKind === 'stompCharge') {
+        const slamming = a.attackTimer < 0.24;
+        hipY = slamming ? 0.78 : 1.14;
+        torsoRotX = slamming ? 0.52 : -0.28;
+        rX = slamming ? 0.95 : -2.65;
+        lX = slamming ? 0.65 : -2.25;
+        rEX = 0.15;
+        lEX = 0.2;
+      } else if (a.attackKind === 'dash') {
+        torsoRotX = 0.38;
+        torsoRotY = -0.45;
+        rX = -1.1;
+        rZ = -0.85;
+        lX = -0.4;
+      } else {
+        // Colossal Molten Great-Hammer cleave
+        torsoRotY = a.attackKind === 'swing2' ? -0.85 : 0.85;
+        rX = -1.35;
+        rZ = -0.55;
+        rEX = 0.15;
+        lX = -0.7;
+      }
+    } else if (a.royalIntroMode && a.royalIntroMode !== 'none') {
+      torsoRotX = -0.1;
+      rX = -2.1;
+      lX = 0.3;
+    }
+
+    const lr = 0.22;
+    rig.hips.position.y = THREE.MathUtils.lerp(rig.hips.position.y, hipY, lr);
+    rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, torsoRotX, lr);
+    rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, torsoRotY, lr);
+    rig.lShoulder.rotation.x = THREE.MathUtils.lerp(rig.lShoulder.rotation.x, lX, lr);
+    rig.lShoulder.rotation.z = THREE.MathUtils.lerp(rig.lShoulder.rotation.z, lZ, lr);
+    rig.lElbow.rotation.x = THREE.MathUtils.lerp(rig.lElbow.rotation.x, lEX, lr);
+    rig.rShoulder.rotation.x = THREE.MathUtils.lerp(rig.rShoulder.rotation.x, rX, lr);
+    rig.rShoulder.rotation.z = THREE.MathUtils.lerp(rig.rShoulder.rotation.z, rZ, lr);
+    rig.rElbow.rotation.x = THREE.MathUtils.lerp(rig.rElbow.rotation.x, rEX, lr);
+    rig.lHip.rotation.x = THREE.MathUtils.lerp(rig.lHip.rotation.x, lHipX, lr);
+    rig.rHip.rotation.x = THREE.MathUtils.lerp(rig.rHip.rotation.x, rHipX, lr);
+    rig.lKnee.rotation.x = THREE.MathUtils.lerp(rig.lKnee.rotation.x, lKneeX, lr);
+    rig.rKnee.rotation.x = THREE.MathUtils.lerp(rig.rKnee.rotation.x, rKneeX, lr);
+
+    // Furnace heart & exhaust vent magma pulse
+    const furnacePulse = 1.0 + Math.sin(t * (a.phase2 ? 14 : 6.5)) * 0.14;
+    rig.chestFurnace.scale.set(1.3 * furnacePulse, furnacePulse, 0.55);
+    rig.ventGlowL.scale.set(1, 1 + Math.sin(t * 10) * 0.25, 1);
+    rig.ventGlowR.scale.set(1, 1 + Math.cos(t * 10) * 0.25, 1);
+
+    rig.magmaMat.emissiveIntensity =
+      a.hitFlash > 0.09 ? 4.2 : a.phase2 ? 3.1 + Math.sin(t * 16) * 0.5 : 2.3;
+    rig.armorMat.emissive.set(
+      a.hitFlash > 0.09 ? '#ffffff' : a.superArmor ? '#fbbf24' : '#7c2d12',
+    );
+    rig.armorMat.emissiveIntensity = a.hitFlash > 0.09 ? 2.1 : a.superArmor ? 1.05 : 0.45;
+
+    if (enrageAuraRef.current) {
+      enrageAuraRef.current.visible = a.phase2;
+      if (a.phase2) enrageAuraRef.current.rotation.y = t * 3.4;
+    }
+    if (superArmorAuraRef.current) {
+      superArmorAuraRef.current.visible = Boolean(a.superArmor);
+      if (a.superArmor) superArmorAuraRef.current.rotation.y = -t * 3.2;
+    }
+  });
+
+  return (
+    <group scale={[1.76, 1.76, 1.76]}>
+      <primitive object={rig.root} />
+      <group ref={superArmorAuraRef} position={[0, 1.35, 0]} visible={false}>
+        <mesh>
+          <cylinderGeometry args={[0.98, 1.04, 2.0, 10, 1, true]} />
+          <meshBasicMaterial
+            color="#fbbf24"
+            transparent
+            opacity={0.24}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+      <group ref={enrageAuraRef} position={[0, 1.35, 0]} visible={false}>
+        <mesh>
+          <coneGeometry args={[1.25, 2.85, 10, 1, true]} />
+          <meshBasicMaterial
+            color="#f97316"
+            transparent
+            opacity={0.3}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+});
+
+/** KRYOS — Frost Sovereign animated levitating boss model. */
+const KryosBossModel = React.memo(function KryosBossModel({
+  animRef,
+}: {
+  animRef: React.MutableRefObject<BossAnimState>;
+}) {
+  const rig = useMemo(() => buildKryosRig(), []);
+  useEffect(() => () => rig.dispose(), [rig]);
+
+  const enrageAuraRef = useRef<THREE.Group>(null);
+  const superArmorAuraRef = useRef<THREE.Group>(null);
+
+  useFrame((state) => {
+    const a = animRef.current;
+    const t = state.clock.elapsedTime;
+    const isMoving = a.speed > 0.8;
+
+    let hipY = 1.06 + Math.sin(t * 2.8) * 0.08;
+    let torsoRotX = isMoving ? 0.16 : 0.02;
+    let torsoRotY = 0;
+    let lX = 0.22;
+    let lZ = 0.32;
+    let lEX = 0.42;
+    let rX = -0.45;
+    let rZ = -0.25;
+    let rEX = 0.35;
+    let capeLift = isMoving ? 0.85 : 0.42;
+
+    if (a.stunned) {
+      torsoRotX = -0.28;
+      lX = -0.5;
+      rX = -0.5;
+    } else if (a.attackTimer > 0) {
+      if (a.attackKind === 'voidBarrage' || a.attackKind === 'laser') {
+        hipY = 1.18;
+        torsoRotX = -0.14;
+        lX = -1.65;
+        lZ = 0.55;
+        rX = -1.95;
+        rZ = -0.3;
+        rEX = 0.1;
+        capeLift = 1.15;
+      } else if (a.attackKind === 'slam') {
+        hipY = 1.24;
+        rX = -2.5;
+        lX = -2.2;
+        capeLift = 1.25;
+      } else {
+        torsoRotY = 0.6;
+        rX = -1.4;
+        rZ = -0.4;
+        rEX = 0.15;
+        capeLift = 0.95;
+      }
+    } else if (a.royalIntroMode && a.royalIntroMode !== 'none') {
+      hipY = 1.16;
+      lX = 0.55;
+      lZ = 0.45;
+      rX = -1.35;
+      capeLift = 1.1;
+    }
+
+    const lr = 0.22;
+    rig.hips.position.y = THREE.MathUtils.lerp(rig.hips.position.y, hipY, lr);
+    rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, torsoRotX, lr);
+    rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, torsoRotY, lr);
+    rig.lShoulder.rotation.x = THREE.MathUtils.lerp(rig.lShoulder.rotation.x, lX, lr);
+    rig.lShoulder.rotation.z = THREE.MathUtils.lerp(rig.lShoulder.rotation.z, lZ, lr);
+    rig.lElbow.rotation.x = THREE.MathUtils.lerp(rig.lElbow.rotation.x, lEX, lr);
+    rig.rShoulder.rotation.x = THREE.MathUtils.lerp(rig.rShoulder.rotation.x, rX, lr);
+    rig.rShoulder.rotation.z = THREE.MathUtils.lerp(rig.rShoulder.rotation.z, rZ, lr);
+    rig.rElbow.rotation.x = THREE.MathUtils.lerp(rig.rElbow.rotation.x, rEX, lr);
+
+    // Floating serene legs
+    rig.lHip.rotation.x = THREE.MathUtils.lerp(rig.lHip.rotation.x, 0.16 + Math.sin(t * 2.4) * 0.06, lr);
+    rig.rHip.rotation.x = THREE.MathUtils.lerp(rig.rHip.rotation.x, 0.06 - Math.sin(t * 2.4) * 0.06, lr);
+    rig.lKnee.rotation.x = THREE.MathUtils.lerp(rig.lKnee.rotation.x, 0.22, lr);
+    rig.rKnee.rotation.x = THREE.MathUtils.lerp(rig.rKnee.rotation.x, 0.12, lr);
+
+    // Floating Ice-Crystal Crown, 6-Spear Halo, Scepter Crystal, Frost Cloak & Levitation Ring
+    rig.crownGroup.position.y = 0.38 + Math.sin(t * 3.6) * 0.04;
+    rig.crownGroup.rotation.y = t * 0.85;
+    rig.spearHaloGroup.rotation.z =
+      t * (a.attackTimer > 0 ? 4.8 : a.phase2 ? 2.4 : 1.05);
+    rig.scepterCore.rotation.y = t * 3.5;
+    rig.scepterCore.rotation.x = t * 2.1;
+    rig.levitationRingGroup.rotation.y = -t * 1.85;
+
+    rig.capeSeg1.rotation.x = -(capeLift * 0.52 + Math.sin(t * 3.8) * 0.08);
+    rig.capeSeg2.rotation.x = -(capeLift * 0.26 + Math.sin(t * 3.8 - 0.8) * 0.1);
+    rig.capeSeg3.rotation.x = -(capeLift * 0.18 + Math.sin(t * 3.8 - 1.6) * 0.12);
+
+    rig.iceMat.emissiveIntensity =
+      a.hitFlash > 0.09 ? 3.8 : a.phase2 ? 2.7 + Math.sin(t * 14) * 0.45 : 1.95;
+    rig.armorMat.emissive.set(
+      a.hitFlash > 0.09 ? '#ffffff' : a.superArmor ? '#fbbf24' : '#0c4a6e',
+    );
+    rig.armorMat.emissiveIntensity = a.hitFlash > 0.09 ? 2.2 : a.superArmor ? 0.9 : 0.38;
+
+    if (enrageAuraRef.current) {
+      enrageAuraRef.current.visible = a.phase2;
+      if (a.phase2) enrageAuraRef.current.rotation.y = t * 3.6;
+    }
+    if (superArmorAuraRef.current) {
+      superArmorAuraRef.current.visible = Boolean(a.superArmor);
+      if (a.superArmor) superArmorAuraRef.current.rotation.y = -t * 3.5;
+    }
+  });
+
+  return (
+    <group scale={[1.62, 1.62, 1.62]}>
+      <primitive object={rig.root} />
+      <group ref={superArmorAuraRef} position={[0, 1.32, 0]} visible={false}>
+        <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.25, 0]}>
+          <torusGeometry args={[0.96, 0.05, 6, 20]} />
+          <meshBasicMaterial color="#fde047" toneMapped={false} />
+        </mesh>
+      </group>
+      <group ref={enrageAuraRef} position={[0, 1.32, 0]} visible={false}>
+        <mesh>
+          <coneGeometry args={[1.18, 2.7, 8, 1, true]} />
+          <meshBasicMaterial
+            color="#38bdf8"
+            transparent
+            opacity={0.28}
+            side={THREE.DoubleSide}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  );
+});
+
 export const BossModel = React.memo(function BossModel({
   kind,
   animRef,
@@ -1809,6 +2223,15 @@ export const BossModel = React.memo(function BossModel({
   }
   if (kind === 'voidOverlord') {
     return <VexusBossModel animRef={animRef} />;
+  }
+  if (kind === 'stormPhantom') {
+    return <VoltusBossModel animRef={animRef} />;
+  }
+  if (kind === 'magmaBerserker') {
+    return <IgnisBossModel animRef={animRef} />;
+  }
+  if (kind === 'frostSovereign') {
+    return <KryosBossModel animRef={animRef} />;
   }
   return <LegacyBossModel kind={kind} animRef={animRef} />;
 });

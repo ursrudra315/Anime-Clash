@@ -2,6 +2,7 @@ import {createPortal, useFrame} from '@react-three/fiber';
 import React, {useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
 import type {HeroId} from '../types';
+import {createAnimeAuraShaderMaterial, HERO_EPIC_PROFILES} from '../utils/epicVfx';
 import {buildHeroRig} from './HeroRigBuilders';
 
 export type AttackAnimId =
@@ -80,6 +81,8 @@ export interface HeroAnimState {
   kensaiFlexForce?: boolean;
   kensaiDoubleJumpSpin?: number;
   kensaiBackTurned?: boolean;
+  victoryPoseActive?: boolean;
+  victoryPoseElapsed?: number;
 }
 
 interface HeroAvatarProps {
@@ -143,6 +146,11 @@ export const HeroAvatar = React.memo(function HeroAvatar({
   animRef,
 }: HeroAvatarProps) {
   const rig = useMemo(() => buildHeroRig(heroId), [heroId]);
+  const epicProfile = HERO_EPIC_PROFILES[heroId];
+  const auraShaderMat = useMemo(
+    () => createAnimeAuraShaderMaterial(epicProfile.auraCore, epicProfile.auraEdge, 0.55),
+    [epicProfile.auraCore, epicProfile.auraEdge],
+  );
   const lastExprRef = useRef<'normal' | 'attack' | 'hurt' | 'awakened'>('normal');
 
   useEffect(() => {
@@ -151,6 +159,12 @@ export const HeroAvatar = React.memo(function HeroAvatar({
       rig.dispose();
     };
   }, [rig]);
+
+  useEffect(() => {
+    return () => {
+      auraShaderMat.dispose();
+    };
+  }, [auraShaderMat]);
 
   // Attack-Attached VFX Refs
   const titanFlurryFistsRef = useRef<Array<THREE.Mesh | null>>([]);
@@ -162,7 +176,7 @@ export const HeroAvatar = React.memo(function HeroAvatar({
   const vectorCrimsonFistRef = useRef<THREE.Group>(null);
   const auraGroupRef = useRef<THREE.Group>(null);
   const auraInnerRef = useRef<THREE.Mesh>(null);
-  const auraRingRef = useRef<THREE.Mesh>(null);
+  const auraRingRef = useRef<THREE.Group>(null);
   const chargeDustRef = useRef<THREE.Mesh>(null);
   const cometConeRef = useRef<THREE.Group>(null);
   const blockBarrierRef = useRef<THREE.Group>(null);
@@ -3121,6 +3135,221 @@ export const HeroAvatar = React.memo(function HeroAvatar({
       }
     }
 
+    // =========================================================================
+    // 3D VICTORY POSE CHOREOGRAPHY (All 6 Heroes — Unique Animated Signature Poses!)
+    // =========================================================================
+    if (anim.victoryPoseActive) {
+      const vt = Math.max(0, anim.victoryPoseElapsed ?? 0);
+      const settle = THREE.MathUtils.clamp((vt - 0.85) / 0.45, 0, 1);
+      const smoothSettle = settle * settle * (3 - 2 * settle);
+      const breathe = Math.sin(t * 2.8) * 0.025;
+      blendRate = 0.22;
+      capeBoost = 1.85;
+      hipZ = 0;
+
+      if (heroId === 'titan') {
+        // SAITAMA: Calmly dusts off left shoulder with right red glove -> settles into nonchalant heroic hand-on-hip cape-billow stance!
+        hipY = 0.93 + breathe * 0.6;
+        hipRotX = 0;
+        hipRotY = THREE.MathUtils.lerp(0.18, -0.22, smoothSettle);
+        torsoRotX = -0.04;
+        torsoRotY = THREE.MathUtils.lerp(-0.18, 0.22, smoothSettle);
+        headRotY = THREE.MathUtils.lerp(0.08, -0.08, smoothSettle);
+        headRotX = vt > 1.5 && vt < 2.2 ? Math.sin((vt - 1.5) * Math.PI * 2) * 0.14 : -0.04;
+        lULX = 0.08;
+        lULZ = 0.14;
+        lLLX = -0.08;
+        rULX = -0.08;
+        rULZ = -0.14;
+        rLLX = -0.04;
+        // Left hand proudly on hip
+        lUAX = -0.18;
+        lUAZ = 0.56;
+        lLAX = 1.18;
+        lLAY = -0.58;
+        if (vt < 1.1) {
+          // Brushing shoulder off casually twice
+          const brush = Math.sin(vt * 12.5) * 0.28;
+          rUAX = 1.25 + brush * 0.4;
+          rUAZ = 0.52 + brush * 0.35;
+          rLAX = 1.52;
+          rLAY = 0.45;
+        } else {
+          // Relaxed heroic right arm / clenched glove resting confidently
+          rUAX = -0.08;
+          rUAZ = -0.26;
+          rLAX = 0.42 + breathe;
+          rLAY = 0;
+        }
+        capeBoost = 2.4;
+      } else if (heroId === 'solaris') {
+        // GOKU: Golden Super Saiyan flare -> triumphant jump-pump -> iconic right fist raised high skyward!
+        const flareHop = vt < 0.85 ? Math.sin((vt / 0.85) * Math.PI) * 0.42 : 0;
+        hipY = 0.94 + flareHop + breathe;
+        hipRotY = THREE.MathUtils.lerp(0, -0.26, smoothSettle);
+        torsoRotX = THREE.MathUtils.lerp(-0.16, 0.08, smoothSettle);
+        torsoRotY = THREE.MathUtils.lerp(0, 0.18, smoothSettle);
+        headRotX = THREE.MathUtils.lerp(0.12, -0.12, smoothSettle);
+        headRotY = THREE.MathUtils.lerp(0, -0.1, smoothSettle);
+        lULX = 0.18;
+        lULZ = 0.22;
+        lLLX = -0.22;
+        rULX = -0.14;
+        rULZ = -0.22;
+        rLLX = -0.14;
+        if (vt < 0.75) {
+          // Power-up flex crunch!
+          lUAX = 0.82;
+          lUAZ = 0.65;
+          lLAX = 1.38;
+          rUAX = 0.82;
+          rUAZ = -0.65;
+          rLAX = 1.38;
+        } else {
+          // Right fist raised high skyward, left hand resting proudly on hip!
+          rUAX = 2.86 + breathe * 1.4;
+          rUAZ = -0.24;
+          rLAX = 0.18;
+          lUAX = -0.14;
+          lUAZ = 0.58;
+          lLAX = 1.24;
+          lLAY = -0.58;
+        }
+        showIntroSolarisArcs = true;
+      } else if (heroId === 'kaze') {
+        // NARUTO: Agile shinobi leap landing -> holds spinning glowing cyan Rasengan high in right palm!
+        const hop = vt < 0.7 ? Math.sin((vt / 0.7) * Math.PI) * 0.55 : 0;
+        hipY = 0.84 + hop + breathe;
+        hipRotX = THREE.MathUtils.lerp(-0.18, -0.06, smoothSettle);
+        hipRotY = THREE.MathUtils.lerp(0.55, -0.28, smoothSettle);
+        torsoRotY = THREE.MathUtils.lerp(-0.35, 0.24, smoothSettle);
+        headRotY = THREE.MathUtils.lerp(0.15, -0.06, smoothSettle);
+        headRotX = -0.06;
+        lULX = 0.34;
+        lULZ = 0.28;
+        lLLX = -0.52;
+        rULX = -0.24;
+        rULZ = -0.26;
+        rLLX = -0.34;
+        // Left hand planted firmly on hip
+        lUAX = -0.18;
+        lUAZ = 0.56;
+        lLAX = 1.18;
+        lLAY = -0.52;
+        // Right arm raised triumphantly holding spinning Rasengan sphere!
+        rUAX = THREE.MathUtils.lerp(1.35, 2.74, smoothSettle) + breathe;
+        rUAZ = -0.22;
+        rLAX = THREE.MathUtils.lerp(0.95, 0.22, smoothSettle);
+        showOverheadVortex = vt >= 0.45;
+        overheadVortexScale = 0.48 + smoothSettle * 0.44;
+        showIntroKazeTails = true;
+        capeBoost = 2.2;
+      } else if (heroId === 'vector') {
+        // LUFFY: Adjusts straw hat brim -> flings BOTH fists wide skyward in a joyful Pirate King victory roar!
+        const bounce = vt > 0.95 ? Math.abs(Math.sin((vt - 0.95) * 4.2)) * 0.1 : 0;
+        hipY = 0.9 + bounce;
+        hipRotX = vt < 0.9 ? -0.06 : 0.1;
+        torsoRotX = vt < 0.9 ? -0.08 : 0.14;
+        headRotX = vt < 0.9 ? 0.08 : -0.18;
+        lULX = 0.16;
+        lULZ = 0.22;
+        lLLX = -0.2;
+        rULX = -0.12;
+        rULZ = -0.22;
+        rLLX = -0.16;
+        if (vt < 0.92) {
+          // Left hand reaches up to adjust straw hat brim
+          lUAX = 2.18;
+          lUAZ = 0.26;
+          lLAX = 1.38;
+          lLAY = -0.45;
+          rUAX = -0.25;
+          rUAZ = -0.42;
+          rLAX = 0.95;
+        } else {
+          // Both fists flung triumphantly skyward!
+          lUAX = 2.72 + Math.sin(t * 5.2) * 0.08;
+          lUAZ = 0.52;
+          lLAX = 0.22;
+          rUAX = 2.72 + Math.cos(t * 5.2) * 0.08;
+          rUAZ = -0.52;
+          rLAX = 0.22;
+        }
+      } else if (heroId === 'aether') {
+        // GOJO: Serene levitating hover -> lifts blindfold revealing luminous Six Eyes -> Domain hand-sign!
+        hipY = 1.28 + Math.sin(t * 2.8) * 0.075;
+        hipRotX = 0.06;
+        hipRotY = -0.18 + Math.sin(t * 1.4) * 0.08;
+        torsoRotY = 0.16;
+        headRotY = -0.1;
+        headRotX = -0.08;
+        // Relaxed floating legs
+        lULX = 0.26;
+        lULZ = 0.12;
+        lLLX = -0.56;
+        rULX = -0.1;
+        rULZ = -0.1;
+        rLLX = -0.26;
+        // Left hand casually tucked by hip
+        lUAX = -0.12;
+        lUAZ = 0.28;
+        lLAX = 0.85;
+        // Right hand raised in iconic Unlimited Void / Honored One gesture
+        if (vt < 0.85) {
+          rUAX = 2.05;
+          rUAZ = -0.18;
+          rLAX = 1.35;
+          rLAY = 0.35;
+          tiltAetherVisor = true;
+        } else {
+          rUAX = 2.25 + breathe;
+          rUAZ = -0.34;
+          rLAX = 0.72;
+          rLAY = 0.28;
+          hideAetherVisorInIntro = true;
+          showAetherEyeFlare = true;
+        }
+      } else if (heroId === 'kensai') {
+        // ZORO: Blistering 360-degree dual-blade flourish -> snaps into stoic crossed-arms / blade-poised swordsman victory stance!
+        hipY = 0.92 + breathe * 0.5;
+        lULX = 0.18;
+        lULZ = 0.22;
+        lLLX = -0.22;
+        rULX = -0.14;
+        rULZ = -0.22;
+        rLLX = -0.14;
+        showIntroKensaiBand = true;
+        if (vt < 0.85) {
+          const sp = vt / 0.85;
+          directSpin = true;
+          hipRotY = sp * Math.PI * 2;
+          lUAX = 1.36;
+          lUAZ = 1.18;
+          lLAX = 0.14;
+          rUAX = 1.36;
+          rUAZ = -1.18;
+          rLAX = 0.14;
+          showKensaiFlames = true;
+        } else {
+          hipRotY = -0.34;
+          torsoRotY = 0.28;
+          headRotY = -0.22;
+          headRotX = -0.04;
+          // Iconic crossed-forearm stoic swordsman stance
+          lUAX = 0.86;
+          lUAZ = 0.44;
+          lLAX = 1.46;
+          lLAY = -0.78;
+          rUAX = 0.86;
+          rUAZ = -0.44;
+          rLAX = 1.46;
+          rLAY = 0.78;
+          showKensaiFlames = vt < 1.6;
+        }
+        capeBoost = 2.1;
+      }
+    }
+
     // Apply Joint Interpolation respecting each hero's base hip height & build scale!
     const heightScale = rig.baseHipsScale[1];
     const targetHipY = hipY * heightScale;
@@ -3314,6 +3543,7 @@ export const HeroAvatar = React.memo(function HeroAvatar({
         anim.awakening ||
         anim.dramaticBeat > 0 ||
         Boolean(anim.solarisGoldForce) ||
+        Boolean(anim.victoryPoseActive) ||
         aid === 'solaris_g' ||
         aid === 'solaris_q';
       (rig.setGoldenHair ?? rig.setHairAwakened)?.(golden);
@@ -3374,7 +3604,9 @@ export const HeroAvatar = React.memo(function HeroAvatar({
       }
     } else if (heroId === 'vector') {
       const radiantOn =
-        anim.awakening || (anim.dramaticBeat > 0 && anim.dramaticVariant === 3);
+        anim.awakening ||
+        (anim.dramaticBeat > 0 && anim.dramaticVariant === 3) ||
+        Boolean(anim.victoryPoseActive && (anim.victoryPoseElapsed ?? 0) >= 0.92);
       (rig.setRadiantForm ?? rig.setSuitAwakened)?.(radiantOn);
       if (rig.vectorCloudRing && radiantOn) {
         rig.vectorCloudRing.rotation.y = t * 3.2;
@@ -3409,9 +3641,15 @@ export const HeroAvatar = React.memo(function HeroAvatar({
       rig.tiltVisor?.(tiltAetherVisor);
 
       if (rig.prismOrbsGroup) {
-        rig.prismOrbsGroup.visible = anim.awakening;
-        if (anim.awakening) {
-          rig.prismOrbsGroup.rotation.y = t * 3.8;
+        const fullOrbs = anim.awakening || Boolean(anim.victoryPoseActive);
+        const subtleOrbs = anim.ultimateGlow > 0.14 || anim.attackAnimId === 'aether_q' || anim.attackAnimId === 'aether_e';
+        const orbsOn = fullOrbs || subtleOrbs;
+        rig.prismOrbsGroup.visible = orbsOn;
+        if (orbsOn) {
+          rig.prismOrbsGroup.rotation.y = t * (fullOrbs ? 4.2 : 1.85);
+          rig.prismOrbsGroup.rotation.z = Math.sin(t * 2.1) * 0.18;
+          const orbSc = fullOrbs ? 1.18 : 0.72;
+          rig.prismOrbsGroup.scale.setScalar(orbSc);
         }
       }
       if (aetherShoeRingRef.current) {
@@ -3846,21 +4084,29 @@ export const HeroAvatar = React.memo(function HeroAvatar({
       }
     }
     if (auraGroupRef.current) {
+      const isEpicSkill =
+        anim.attackAnimId.endsWith('_q') ||
+        anim.attackAnimId.endsWith('_e') ||
+        anim.attackAnimId.endsWith('_g');
       const auraAmt = Math.max(
         anim.leapCharge,
         anim.ultimateGlow,
         anim.awakening ? 1.0 : 0,
-        anim.isPowerCharging ? 0.92 : 0,
-        isCharging ? 0.72 : 0,
-        anim.flying ? 0.55 : 0,
-        anim.cometActive ? 0.95 : 0,
+        anim.victoryPoseActive ? 0.88 : 0,
+        anim.isPowerCharging ? 0.96 : 0,
+        isCharging ? 0.78 : 0,
+        isEpicSkill ? 0.76 : 0,
+        anim.flying ? 0.6 : 0,
+        anim.cometActive ? 1.0 : 0,
       );
-      auraGroupRef.current.visible = auraAmt > 0.05;
-      if (auraAmt > 0.05) {
-        const s = 0.92 + auraAmt * 0.52 + Math.sin(t * 22) * 0.08;
-        auraGroupRef.current.scale.set(s, s * 1.15, s);
-        if (auraInnerRef.current) auraInnerRef.current.rotation.y = t * 7;
-        if (auraRingRef.current) auraRingRef.current.rotation.z = t * 6;
+      auraGroupRef.current.visible = auraAmt > 0.06;
+      if (auraAmt > 0.06) {
+        const s = 0.84 + auraAmt * 0.44 + Math.sin(t * 18) * 0.04;
+        auraGroupRef.current.scale.set(s, s * (0.94 + auraAmt * 0.28), s);
+        auraShaderMat.uniforms.uTime.value = t;
+        auraShaderMat.uniforms.uIntensity.value = Math.min(0.85, auraAmt * 0.78);
+        if (auraInnerRef.current) auraInnerRef.current.rotation.y = t * (1.8 + auraAmt * 3.2);
+        if (auraRingRef.current) auraRingRef.current.rotation.z = t * (3.2 + auraAmt * 4.0);
       }
     }
   });
@@ -4084,26 +4330,36 @@ export const HeroAvatar = React.memo(function HeroAvatar({
               ))}
             </group>
           )}
-          <group ref={auraGroupRef} position={[0, 0.25, 0]} visible={false}>
-            <mesh ref={auraInnerRef} position={[0, 0.2, 0]}>
-              <coneGeometry args={[1.0, 2.5, 10, 1, true]} />
-              <meshBasicMaterial
-                color={auraPalette.aura}
-                transparent
-                opacity={0.32}
-                side={THREE.DoubleSide}
-                toneMapped={false}
-              />
+          <group ref={auraGroupRef} position={[0, 0.22, 0]} visible={false}>
+            {/* Custom GLSL Animated Rising-Flame Fresnel Anime Ki Aura */}
+            <mesh ref={auraInnerRef} position={[0, 0.22, 0]} material={auraShaderMat}>
+              <cylinderGeometry args={[0.62, 0.96, 2.35, 20, 6, true]} />
             </mesh>
-            <mesh ref={auraRingRef} position={[0, -0.3, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[1.05, 0.05, 6, 22]} />
-              <meshBasicMaterial
-                color={auraPalette.auraHot}
-                transparent
-                opacity={0.85}
-                toneMapped={false}
-              />
-            </mesh>
+            {/* Spinning Dual-Ring Additive Ground Ki Halo */}
+            <group ref={auraRingRef} position={[0, -0.78, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <mesh>
+                <torusGeometry args={[1.02, 0.03, 6, 26]} />
+                <meshBasicMaterial
+                  color={auraPalette.auraHot}
+                  transparent
+                  opacity={0.54}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+              <mesh rotation={[0, 0, 0.6]}>
+                <torusGeometry args={[0.78, 0.02, 6, 20]} />
+                <meshBasicMaterial
+                  color={auraPalette.aura}
+                  transparent
+                  opacity={0.42}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
           </group>
           <group
             ref={cometConeRef}

@@ -1,7 +1,10 @@
 import {useFrame, useThree} from '@react-three/fiber';
 import React, {MutableRefObject, useEffect, useMemo, useRef} from 'react';
 import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import type {HeroId} from '../types';
+import {HERO_EPIC_PROFILES} from '../utils/epicVfx';
+import {detectSoftwareWebGL} from '../utils/perf';
 import {HeroAvatar, type HeroAnimState} from './HeroModels';
 
 export interface ShowcaseStageControl {
@@ -17,12 +20,12 @@ export interface ShowcaseStageControl {
 }
 
 const STAGE_AURA_COLORS: Record<HeroId, {primary: string; secondary: string}> = {
-  titan: {primary: '#fbbf24', secondary: '#ef4444'},
-  solaris: {primary: '#fde047', secondary: '#22d3ee'},
-  kaze: {primary: '#f97316', secondary: '#22d3ee'},
-  vector: {primary: '#f43f5e', secondary: '#f8fafc'},
+  titan: {primary: '#facc15', secondary: '#ef4444'},
+  solaris: {primary: '#f97316', secondary: '#38bdf8'},
+  kaze: {primary: '#fb923c', secondary: '#22d3ee'},
+  vector: {primary: '#ef4444', secondary: '#facc15'},
   aether: {primary: '#38bdf8', secondary: '#a855f7'},
-  kensai: {primary: '#10b981', secondary: '#a855f7'},
+  kensai: {primary: '#22c55e', secondary: '#a855f7'},
 };
 
 const _stDummy = new THREE.Object3D();
@@ -205,6 +208,7 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
   controlRef: MutableRefObject<ShowcaseStageControl>;
 }) {
   const {camera, size} = useThree();
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
   const rooftopTex = useMemo(() => createWetRooftopTextures(), []);
 
   useEffect(() => () => {
@@ -226,6 +230,9 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
   const p2SwapFlashRef = useRef<THREE.Mesh>(null);
   const auraMotesRef = useRef<THREE.InstancedMesh>(null);
   const rainMotesRef = useRef<THREE.InstancedMesh>(null);
+  const skylineBodyRef = useRef<THREE.InstancedMesh>(null);
+  const skylineNeonRef = useRef<THREE.InstancedMesh>(null);
+  const skylineBeaconRef = useRef<THREE.InstancedMesh>(null);
 
   const stageAnim = useRef({
     lastP1Hero: p1Hero,
@@ -271,13 +278,13 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
 
   const auraSeeds = useMemo(
     () =>
-      Array.from({length: 56}, (_, i) => ({
+      Array.from({length: 44}, (_, i) => ({
         ang: (i * 2.39996) % (Math.PI * 2),
-        r: 0.55 + ((i * 17) % 100) / 100 * 1.45,
+        r: 0.78 + ((i * 17) % 100) / 100 * 1.35,
         y: ((i * 29) % 100) / 100 * 3.4,
         speed: 0.75 + (i % 5) * 0.28,
-        size: 0.045 + (i % 4) * 0.022,
-        isP2: i >= 32,
+        size: 0.026 + (i % 4) * 0.012,
+        isP2: i >= 26,
       })),
     [],
   );
@@ -292,6 +299,64 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
       })),
     [],
   );
+
+  const beaconIndices = useMemo(
+    () => skylineBuildings.filter((b) => b.hasBeacon),
+    [skylineBuildings],
+  );
+
+  // Populate instanced skyline bodies, neon accent strips, and beacons once (77 draw calls -> 3)
+  useEffect(() => {
+    if (skylineBodyRef.current) {
+      skylineBuildings.forEach((b, i) => {
+        _stDummy.position.set(b.x, b.h * 0.5 - 6, b.z);
+        _stDummy.rotation.set(0, 0, 0);
+        _stDummy.scale.set(b.w, b.h, b.d);
+        _stDummy.updateMatrix();
+        skylineBodyRef.current!.setMatrixAt(i, _stDummy.matrix);
+      });
+      skylineBodyRef.current.instanceMatrix.needsUpdate = true;
+    }
+    if (skylineNeonRef.current) {
+      skylineBuildings.forEach((b, i) => {
+        _stDummy.position.set(b.x + b.w * 0.48, b.h * 0.5 - 6, b.z + b.d * 0.48);
+        _stDummy.rotation.set(0, 0, 0);
+        _stDummy.scale.set(0.14, b.h * 0.85, 0.14);
+        _stDummy.updateMatrix();
+        skylineNeonRef.current!.setMatrixAt(i, _stDummy.matrix);
+        skylineNeonRef.current!.setColorAt(i, _stColorA.set(b.neonColor));
+      });
+      skylineNeonRef.current.instanceMatrix.needsUpdate = true;
+      if (skylineNeonRef.current.instanceColor) {
+        skylineNeonRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+    if (skylineBeaconRef.current) {
+      beaconIndices.forEach((b, i) => {
+        _stDummy.position.set(b.x, b.h - 5.4, b.z);
+        _stDummy.rotation.set(0, 0, 0);
+        _stDummy.scale.set(1, 1, 1);
+        _stDummy.updateMatrix();
+        skylineBeaconRef.current!.setMatrixAt(i, _stDummy.matrix);
+      });
+      skylineBeaconRef.current.instanceMatrix.needsUpdate = true;
+    }
+  }, [beaconIndices, skylineBuildings]);
+
+  const {gl, scene} = useThree();
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    const prevEnv = scene.environment;
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+    return () => {
+      scene.environment = prevEnv;
+      envRT.dispose();
+    };
+  }, [gl, scene]);
 
   useFrame(({clock}, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -348,6 +413,20 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
       applyReadyFlex(p2AnimRef.current, p2Hero, st.p2FlexTimer, p2GroupRef.current, 0.28);
     }
 
+    // Apply living rim-focused anime Ki aura on showcase pedestals (subtle idle pulse, dramatic lock-in flare)
+    const p1Profile = HERO_EPIC_PROFILES[p1Hero];
+    const p2Profile = HERO_EPIC_PROFILES[p2Hero];
+    p1AnimRef.current.ultimateGlow =
+      st.p1FlexTimer >= 0
+        ? 0.62
+        : p1Profile.idleAuraFloor + Math.sin(t * 3.2) * 0.05;
+    if (showP2) {
+      p2AnimRef.current.ultimateGlow =
+        st.p2FlexTimer >= 0
+          ? 0.62
+          : p2Profile.idleAuraFloor + Math.cos(t * 2.9) * 0.05;
+    }
+
     // Smoothly shift Rim Lights & Volumetric Overhead Spotlight Cone to the currently focused Hero's signature aura!
     const focusHero = ctrl.focusedSlot === 2 && showP2 ? p2Hero : p1Hero;
     const focusColors = STAGE_AURA_COLORS[focusHero];
@@ -356,15 +435,15 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
 
     if (rimLeftRef.current) {
       rimLeftRef.current.color.lerp(_stColorA, Math.min(1, dt * 6));
-      rimLeftRef.current.intensity = 78 + (st.camPunchTimer > 0 ? 45 : 0) + Math.sin(t * 4) * 8;
+      rimLeftRef.current.intensity = 16 + (st.camPunchTimer > 0 ? 12 : 0) + Math.sin(t * 4) * 2;
     }
     if (rimRightRef.current) {
       rimRightRef.current.color.lerp(_stColorB, Math.min(1, dt * 6));
-      rimRightRef.current.intensity = 68 + (st.camPunchTimer > 0 ? 35 : 0) + Math.cos(t * 3.6) * 8;
+      rimRightRef.current.intensity = 14 + (st.camPunchTimer > 0 ? 10 : 0) + Math.cos(t * 3.6) * 2;
     }
     if (spotConeMatRef.current) {
       spotConeMatRef.current.color.lerp(_stColorA, Math.min(1, dt * 6));
-      spotConeMatRef.current.opacity = 0.14 + (st.camPunchTimer > 0 ? 0.1 : 0);
+      spotConeMatRef.current.opacity = 0.08 + (st.camPunchTimer > 0 ? 0.08 : 0);
     }
     if (p1RingMatRef.current) {
       p1RingMatRef.current.color.set(STAGE_AURA_COLORS[p1Hero].primary);
@@ -509,34 +588,40 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
       <color attach="background" args={['#050918']} />
       <fogExp2 attach="fog" args={['#070d24', 0.022]} />
 
-      {/* Moody Dark-Blue Base Lighting Rig (Calibrated Ambient >= 1.5, Sun >= 3.0) */}
-      <ambientLight intensity={1.6} color="#283d78" />
-      <hemisphereLight args={['#3b5ba8', '#0d1528', 1.25]} />
+      {/* Balanced Studio + Neon Rooftop Lighting Rig calibrated for RoomEnvironment IBL contrast */}
+      <ambientLight intensity={0.48} color="#dce8ff" />
+      <hemisphereLight args={['#a5c4f5', '#182236', 0.48]} />
       <directionalLight
-        position={[6, 14, 9]}
-        intensity={3.2}
-        color="#c8dcff"
-        castShadow
+        position={[4.5, 11, 8.5]}
+        intensity={1.45}
+        color="#fff7eb"
+        castShadow={!isSoftwareGl}
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
+        shadow-camera-left={-4.8}
+        shadow-camera-right={4.8}
+        shadow-camera-top={4.8}
+        shadow-camera-bottom={-4.8}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.025}
       />
 
-      {/* 2 Sharp Colored Rim PointLights Shifting Dynamically to Hovered Hero's Aura! */}
+      {/* 2 Crisp Colored Rim PointLights Shifting Dynamically to Focused Hero's Signature Aura */}
       <pointLight
         ref={rimLeftRef}
-        position={[-3.4, 3.2, -1.8]}
+        position={[-3.2, 3.0, -2.0]}
         color={STAGE_AURA_COLORS[p1Hero].primary}
-        intensity={82}
-        distance={18}
-        decay={1.4}
+        intensity={16}
+        distance={12}
+        decay={1.8}
       />
       <pointLight
         ref={rimRightRef}
-        position={[3.6, 2.8, -1.6]}
+        position={[3.4, 2.6, -1.8]}
         color={STAGE_AURA_COLORS[p1Hero].secondary}
-        intensity={72}
-        distance={18}
-        decay={1.4}
+        intensity={14}
+        distance={12}
+        decay={1.8}
       />
 
       {/* Overhead Volumetric-Style Translucent Spotlight Cone */}
@@ -686,29 +771,28 @@ export const CharacterSelectStage = React.memo(function CharacterSelectStage({
         />
       </instancedMesh>
 
-      {/* Distant Glowing Neon City Skyline Silhouettes */}
-      <group>
-        {skylineBuildings.map((b, i) => (
-          <group key={`sb-${i}`} position={[b.x, b.h * 0.5 - 6, b.z]}>
-            <mesh>
-              <boxGeometry args={[b.w, b.h, b.d]} />
-              <meshStandardMaterial color="#0b1124" roughness={0.85} metalness={0.35} />
-            </mesh>
-            {/* Glowing Vertical Neon Accent Strip */}
-            <mesh position={[b.w * 0.48, 0, b.d * 0.48]}>
-              <boxGeometry args={[0.14, b.h * 0.85, 0.14]} />
-              <meshBasicMaterial color={b.neonColor} toneMapped={false} />
-            </mesh>
-            {/* Rooftop Beacon */}
-            {b.hasBeacon && (
-              <mesh position={[0, b.h * 0.5 + 0.6, 0]}>
-                <sphereGeometry args={[0.28, 6, 6]} />
-                <meshBasicMaterial color="#ff2e4c" toneMapped={false} />
-              </mesh>
-            )}
-          </group>
-        ))}
-      </group>
+      {/* Instanced Distant Glowing Neon City Skyline Silhouettes (3 draw calls total) */}
+      <instancedMesh
+        ref={skylineBodyRef}
+        args={[undefined, undefined, skylineBuildings.length]}
+        frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#0b1124" roughness={0.85} metalness={0.35} />
+      </instancedMesh>
+      <instancedMesh
+        ref={skylineNeonRef}
+        args={[undefined, undefined, skylineBuildings.length]}
+        frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial color="#ffffff" toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh
+        ref={skylineBeaconRef}
+        args={[undefined, undefined, Math.max(1, beaconIndices.length)]}
+        frustumCulled={false}>
+        <sphereGeometry args={[0.28, 6, 6]} />
+        <meshBasicMaterial color="#ff2e4c" toneMapped={false} />
+      </instancedMesh>
     </group>
   );
 });

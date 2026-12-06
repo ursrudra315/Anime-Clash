@@ -1,5 +1,8 @@
 {
   "name": "ANIME LEGENDS: CLASH",
   "description": "High-octane 3D anime hero action brawler set in a destructible city arena.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

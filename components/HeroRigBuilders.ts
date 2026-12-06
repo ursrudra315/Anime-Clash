@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {HeroId} from '../types';
+import {createStrawWeaveTexture} from '../utils/epicVfx';
 import {createSeededRandom} from '../utils';
 
 export interface FaceExpressionPack {
@@ -127,47 +128,69 @@ function createHeroFacePack(
     c.height = 512;
     const ctx = c.getContext('2d')!;
 
-    // Warm anime cel-shaded skin base with soft forehead/chin vignette
+    // Warm realistic anime skin base with forehead, temple, cheekbone & jawline shading
     const skinBase =
       heroId === 'vector'
-        ? '#edbe96'
+        ? '#e8b68c'
         : heroId === 'aether'
-          ? '#f8dec9'
-          : '#f5c7a3';
+          ? '#f6dac4'
+          : '#f2c19c';
+    const skinHighlight =
+      heroId === 'vector'
+        ? '#f5cfb0'
+        : heroId === 'aether'
+          ? '#fff0e4'
+          : '#fbd8bc';
     const skinShade =
       heroId === 'vector'
-        ? '#cf946b'
+        ? '#c2845b'
         : heroId === 'aether'
-          ? '#dfb99d'
-          : '#d79e79';
-    const bgGrad = ctx.createRadialGradient(256, 232, 48, 256, 256, 310);
-    bgGrad.addColorStop(0, skinBase);
-    bgGrad.addColorStop(0.7, skinBase);
+          ? '#d6ae92'
+          : '#cf926c';
+    const bgGrad = ctx.createRadialGradient(256, 212, 34, 256, 252, 310);
+    bgGrad.addColorStop(0, skinHighlight);
+    bgGrad.addColorStop(0.55, skinBase);
+    bgGrad.addColorStop(0.86, skinShade);
     bgGrad.addColorStop(1, skinShade);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle soft anime cheek tone
-    ctx.fillStyle = 'rgba(218, 112, 92, 0.14)';
-    ctx.beginPath();
-    ctx.ellipse(144, 304, 48, 22, 0, 0, Math.PI * 2);
-    ctx.ellipse(368, 304, 48, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle facial plane contour (temples + lower jaw shadow for 3D depth)
+    const jawGrad = ctx.createLinearGradient(0, 355, 0, 512);
+    jawGrad.addColorStop(0, 'rgba(130, 72, 48, 0)');
+    jawGrad.addColorStop(1, 'rgba(115, 58, 36, 0.24)');
+    ctx.fillStyle = jawGrad;
+    ctx.fillRect(0, 355, 512, 157);
 
-    // Subtle brow shadow
-    ctx.fillStyle = 'rgba(128, 70, 46, 0.12)';
-    ctx.fillRect(0, 158, 512, 34);
+    // Subtle soft anime cheekbone warmth & specular touch
+    const cheekGradL = ctx.createRadialGradient(142, 304, 6, 142, 304, 54);
+    cheekGradL.addColorStop(0, 'rgba(220, 108, 90, 0.22)');
+    cheekGradL.addColorStop(1, 'rgba(220, 108, 90, 0)');
+    ctx.fillStyle = cheekGradL;
+    ctx.fillRect(80, 250, 128, 110);
+    const cheekGradR = ctx.createRadialGradient(370, 304, 6, 370, 304, 54);
+    cheekGradR.addColorStop(0, 'rgba(220, 108, 90, 0.22)');
+    cheekGradR.addColorStop(1, 'rgba(220, 108, 90, 0)');
+    ctx.fillStyle = cheekGradR;
+    ctx.fillRect(304, 250, 128, 110);
+
+    // Soft orbital eye-socket & brow ridge shading
+    const browGrad = ctx.createLinearGradient(0, 150, 0, 212);
+    browGrad.addColorStop(0, 'rgba(118, 64, 42, 0.16)');
+    browGrad.addColorStop(1, 'rgba(118, 64, 42, 0)');
+    ctx.fillStyle = browGrad;
+    ctx.fillRect(48, 150, 416, 62);
 
     // Eye styling per hero
     const irisMain =
       heroId === 'titan'
         ? expr === 'attack'
-          ? '#dc2626'
+          ? '#b91c1c'
           : '#1e293b'
         : heroId === 'solaris'
-          ? expr === 'attack'
-            ? '#facc15'
-            : '#059669'
+          ? expr === 'attack' || expr === 'awakened'
+            ? '#10b981'
+            : '#111827'
           : heroId === 'kaze'
             ? expr === 'awakened'
               ? '#f59e0b'
@@ -175,25 +198,25 @@ function createHeroFacePack(
             : heroId === 'vector'
               ? expr === 'awakened'
                 ? '#f43f5e'
-                : '#b45309'
+                : '#1c1917'
               : heroId === 'aether'
                 ? '#38bdf8'
                 : expr === 'attack'
                   ? '#00ff88'
-                  : '#065f46';
+                  : '#166534';
 
     const browColor =
       heroId === 'titan'
-        ? '#334155'
+        ? '#1e293b'
         : heroId === 'solaris'
-          ? '#1e1b4b'
+          ? '#11131a'
           : heroId === 'kaze'
-            ? '#0f766e'
+            ? '#ca8a04'
             : heroId === 'vector'
-              ? '#271710'
+              ? '#11131a'
               : heroId === 'aether'
-                ? '#e2e8f0'
-                : '#065f46';
+                ? '#f8fafc'
+                : '#15803d';
 
     // Draw an expressive anime eye at (ex, ey). side = -1 (viewer left), +1 (viewer right)
     const drawAnimeEye = (ex: number, ey: number, side: number) => {
@@ -438,39 +461,40 @@ function createHeroFacePack(
     ctx.closePath();
     ctx.fill();
 
-    // Hero-Specific Cheek Details (Original Clean-Room Accents!)
+    // Hero-Specific Cheek Details (Naruto whiskers & Luffy under-eye scar!)
     if (heroId === 'kaze') {
-      // Twin cyan aero-tech cheek chevron decals (no whiskers!)
-      ctx.strokeStyle = '#0891b2';
-      ctx.lineWidth = 7;
+      // Naruto's 3 signature cheek whisker marks on both cheeks
+      ctx.strokeStyle = '#5c3317';
+      ctx.lineWidth = 6.5;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      // Left cheek chevrons
-      ctx.moveTo(76, 304);
-      ctx.lineTo(126, 312);
-      ctx.moveTo(86, 328);
-      ctx.lineTo(128, 334);
-      // Right cheek chevrons
-      ctx.moveTo(436, 304);
-      ctx.lineTo(386, 312);
-      ctx.moveTo(426, 328);
-      ctx.lineTo(384, 334);
+      for (const [y1, y2] of [
+        [292, 298],
+        [314, 318],
+        [336, 338],
+      ]) {
+        ctx.moveTo(64, y1);
+        ctx.lineTo(132, y2);
+        ctx.moveTo(448, y1);
+        ctx.lineTo(380, y2);
+      }
       ctx.stroke();
     } else if (heroId === 'vector') {
-      // Crisp diagonal white athletic bandage strip on right cheek!
-      ctx.save();
-      ctx.translate(364, 318);
-      ctx.rotate(-0.24);
-      ctx.fillStyle = '#faf5ef';
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 4;
+      // Luffy's iconic stitched scar beneath his left eye (viewer right)
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.roundRect(-34, -13, 68, 26, 6);
-      ctx.fill();
+      ctx.moveTo(318, 304);
+      ctx.quadraticCurveTo(352, 316, 386, 302);
       ctx.stroke();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillRect(-10, -10, 20, 20);
-      ctx.restore();
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      for (const sx of [336, 354, 370]) {
+        ctx.moveTo(sx, 296);
+        ctx.lineTo(sx - 2, 318);
+      }
+      ctx.stroke();
     }
 
     // Expressive Anime Mouth
@@ -651,15 +675,15 @@ function createOutfitTextures(
   bmCtx.fillRect(0, 0, 512, 512);
 
   if (heroId === 'titan') {
-    // TITAN-ZERO: Rich saturated electric-cobalt compression jumpsuit + crisp white collar & dark center zipper + matte black belt & glossy gold buckle
+    // SAITAMA: Iconic vibrant Hero Yellow jumpsuit (#facc15) + crisp white V-collar & dark zipper + black belt & glossy gold buckle!
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#2563eb';
+      ctx.fillStyle = '#facc15';
       ctx.fillRect(0, 0, 512, 512);
       addFabricGrain(ctx, 101);
       addCelShading(ctx);
     }
 
-    // FRONT: Crisp arctic-white folded V-collar trim + clean dark vertical center zipper line
+    // FRONT: Crisp arctic-white folded V-collar + dark vertical center zipper
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 9;
     fCtx.fillStyle = '#ffffff';
@@ -671,33 +695,23 @@ function createOutfitTextures(
     fCtx.fill();
     fCtx.stroke();
 
-    // Crisp electric-cyan inner collar trim & dark center zipper seam
-    fCtx.strokeStyle = '#38bdf8';
-    fCtx.lineWidth = 6;
-    fCtx.beginPath();
-    fCtx.moveTo(182, 0);
-    fCtx.lineTo(256, 132);
-    fCtx.lineTo(330, 0);
-    fCtx.stroke();
-
     fCtx.strokeStyle = '#141418';
     fCtx.lineWidth = 10;
     fCtx.beginPath();
     fCtx.moveTo(256, 172);
     fCtx.lineTo(256, 404);
     fCtx.stroke();
-    // Crisp metallic zipper teeth ticks
-    fCtx.strokeStyle = '#f8fafc';
+    fCtx.strokeStyle = '#fef9c3';
     fCtx.lineWidth = 4;
-    for (let zy = 192; zy < 396; zy += 16) {
+    for (let zy = 192; zy < 396; zy += 18) {
       fCtx.beginPath();
-      fCtx.moveTo(247, zy);
-      fCtx.lineTo(265, zy);
+      fCtx.moveTo(248, zy);
+      fCtx.lineTo(264, zy);
       fCtx.stroke();
     }
 
-    // High-contrast cel chest & core contour seams
-    fCtx.strokeStyle = '#1e3a8a';
+    // Cel chest & core contour seams in warm amber-gold
+    fCtx.strokeStyle = '#ca8a04';
     fCtx.lineWidth = 7;
     fCtx.beginPath();
     fCtx.moveTo(62, 152);
@@ -710,7 +724,7 @@ function createOutfitTextures(
     fCtx.quadraticCurveTo(310, 298, 270, 288);
     fCtx.stroke();
 
-    // Solid matte black waist belt (#141418) + glossy metallic gold buckle (#F5B800)
+    // Matte black waist belt + glossy gold buckle
     for (const ctx of [fCtx, bCtx]) {
       ctx.fillStyle = '#141418';
       ctx.fillRect(0, 404, 512, 82);
@@ -730,52 +744,43 @@ function createOutfitTextures(
     fCtx.arc(245, 434, 13, 0, Math.PI * 2);
     fCtx.fill();
 
-    // BACK: Crisp white shoulder chevron yoke + deep cobalt spine seam
+    // BACK: Clean yellow hero back with white cape collar yoke
     bCtx.strokeStyle = '#090d16';
     bCtx.lineWidth = 8;
     bCtx.fillStyle = '#f8fafc';
     bCtx.beginPath();
     bCtx.moveTo(84, 0);
-    bCtx.lineTo(256, 128);
+    bCtx.lineTo(256, 118);
     bCtx.lineTo(428, 0);
     bCtx.closePath();
     bCtx.fill();
     bCtx.stroke();
-    bCtx.strokeStyle = '#1e3a8a';
-    bCtx.beginPath();
-    bCtx.moveTo(256, 128);
-    bCtx.lineTo(256, 404);
-    bCtx.stroke();
   } else if (heroId === 'solaris') {
-    // SOLARIS: Crisp celestial pearl-white & deep starlight-indigo martial tunic + radiant emerald-teal undershirt/sash + 4-point Solar Star Crest!
+    // GOKU: Vibrant classic orange martial arts gi (#f97316) + royal blue undershirt V-neck (#1d4ed8) + royal blue waist sash!
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = '#f97316';
       ctx.fillRect(0, 0, 512, 512);
       addFabricGrain(ctx, 202);
       addCelShading(ctx);
-      // Deep starlight-indigo side armor panels
-      ctx.fillStyle = '#1e1b4b';
-      ctx.fillRect(0, 0, 72, 402);
-      ctx.fillRect(440, 0, 72, 402);
     }
 
-    // FRONT: Vivid radiant emerald-teal undershirt V-neck (#10B981) + bold overlapping tunic lapels
+    // FRONT: Royal blue undershirt V-neck (#1d4ed8) + overlapping orange gi lapels
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 9;
-    fCtx.fillStyle = '#10b981';
+    fCtx.fillStyle = '#1d4ed8';
     fCtx.beginPath();
-    fCtx.moveTo(152, 0);
-    fCtx.lineTo(256, 214);
-    fCtx.lineTo(360, 0);
+    fCtx.moveTo(148, 0);
+    fCtx.lineTo(256, 218);
+    fCtx.lineTo(364, 0);
     fCtx.closePath();
     fCtx.fill();
     fCtx.stroke();
 
-    // Thick overlapping starlight-indigo trimmed tunic lapels
-    fCtx.fillStyle = '#312e81';
+    // Overlapping orange martial arts lapels
+    fCtx.fillStyle = '#ea580c';
     fCtx.beginPath();
-    fCtx.moveTo(124, 0);
-    fCtx.lineTo(156, 0);
+    fCtx.moveTo(122, 0);
+    fCtx.lineTo(154, 0);
     fCtx.lineTo(286, 268);
     fCtx.lineTo(256, 286);
     fCtx.closePath();
@@ -783,16 +788,16 @@ function createOutfitTextures(
     fCtx.stroke();
 
     fCtx.beginPath();
-    fCtx.moveTo(388, 0);
-    fCtx.lineTo(356, 0);
+    fCtx.moveTo(390, 0);
+    fCtx.lineTo(358, 0);
     fCtx.lineTo(256, 212);
     fCtx.lineTo(278, 238);
     fCtx.closePath();
     fCtx.fill();
     fCtx.stroke();
 
-    // Crisp cel-shaded cloth fold lines
-    fCtx.strokeStyle = '#4338ca';
+    // Cel-shaded cloth fold lines
+    fCtx.strokeStyle = '#9a3412';
     fCtx.lineWidth = 6;
     fCtx.beginPath();
     fCtx.moveTo(118, 236);
@@ -801,77 +806,74 @@ function createOutfitTextures(
     fCtx.quadraticCurveTo(326, 304, 294, 386);
     fCtx.stroke();
 
-    // Crisp 4-point Solar Star Crest on front chest & center back
-    const drawSolarCrest = (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) => {
-      ctx.fillStyle = '#1e1b4b';
+    // Classic white-gold martial school kanji-style medallion on chest & back
+    const drawGiCrest = (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) => {
+      ctx.fillStyle = '#fffbeb';
       ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.strokeStyle = '#34d399';
+      // Stylized bold martial symbol brushstrokes
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = r * 0.16;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.45, cy - r * 0.34);
+      ctx.lineTo(cx + r * 0.45, cy - r * 0.34);
+      ctx.moveTo(cx, cy - r * 0.56);
+      ctx.lineTo(cx, cy + r * 0.52);
+      ctx.moveTo(cx - r * 0.38, cy + r * 0.08);
+      ctx.lineTo(cx + r * 0.38, cy + r * 0.08);
+      ctx.moveTo(cx - r * 0.48, cy + r * 0.44);
+      ctx.lineTo(cx + r * 0.48, cy + r * 0.44);
+      ctx.stroke();
+    };
+    drawGiCrest(fCtx, 356, 174, 42);
+    drawGiCrest(bCtx, 256, 194, 78);
+
+    // Classic royal-blue waist sash
+    for (const ctx of [fCtx, bCtx]) {
+      ctx.fillStyle = '#1d4ed8';
+      ctx.fillRect(0, 396, 512, 96);
+      ctx.strokeStyle = '#1e3a8a';
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.arc(cx, cy, r - 9, 0, Math.PI * 2);
+      ctx.moveTo(0, 428);
+      ctx.lineTo(512, 428);
+      ctx.moveTo(0, 460);
+      ctx.lineTo(512, 460);
       ctx.stroke();
-
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - r * 0.7);
-      ctx.lineTo(cx + r * 0.22, cy - r * 0.22);
-      ctx.lineTo(cx + r * 0.7, cy);
-      ctx.lineTo(cx + r * 0.22, cy + r * 0.22);
-      ctx.lineTo(cx, cy + r * 0.7);
-      ctx.lineTo(cx - r * 0.22, cy + r * 0.22);
-      ctx.lineTo(cx - r * 0.7, cy);
-      ctx.lineTo(cx - r * 0.22, cy - r * 0.22);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawSolarCrest(fCtx, 356, 174, 44);
-    drawSolarCrest(bCtx, 256, 194, 80);
-
-    // Layered starlight-indigo & radiant emerald-teal waist sash with golden edge trim
-    for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#1e1b4b';
-      ctx.fillRect(0, 396, 512, 94);
-      ctx.fillStyle = '#10b981';
-      ctx.fillRect(0, 412, 512, 26);
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(0, 456, 512, 12);
       ctx.strokeStyle = '#090d16';
       ctx.lineWidth = 8;
-      ctx.strokeRect(0, 396, 512, 94);
+      ctx.strokeRect(0, 396, 512, 96);
     }
   } else if (heroId === 'kaze') {
-    // KAZE: Matte charcoal black upper yoke (#161820) + hyper-vivid storm-teal lower track jacket (#0D9488) + crisp white zipper + amber cyclone crest!
+    // NARUTO: Matte charcoal black upper yoke (#161820) + vibrant orange lower shinobi track jacket (#f97316) + white zipper + red spiral crest!
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#0d9488';
+      ctx.fillStyle = '#f97316';
       ctx.fillRect(0, 0, 512, 512);
       addFabricGrain(ctx, 303);
       addCelShading(ctx);
 
-      // Matte charcoal black top panel (collar, shoulders, upper chest yoke above chest seam)
+      // Matte charcoal black upper yoke
       ctx.fillStyle = '#161820';
-      ctx.fillRect(0, 0, 512, 148);
-      // Thin crisp white inner collar trim at top edge + electric-cyan chest seam
+      ctx.fillRect(0, 0, 512, 152);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(156, 0, 200, 20);
-      ctx.fillStyle = '#22d3ee';
-      ctx.fillRect(0, 142, 512, 16);
+      ctx.fillRect(156, 0, 200, 18);
       ctx.strokeStyle = '#090d16';
       ctx.lineWidth = 8;
-      ctx.strokeRect(0, 0, 512, 148);
+      ctx.strokeRect(0, 0, 512, 152);
 
-      // Matte charcoal tapered waist hem
+      // Matte charcoal waist hem
       ctx.fillStyle = '#161820';
       ctx.fillRect(0, 412, 512, 100);
       ctx.strokeRect(0, 412, 512, 100);
     }
 
-    // FRONT: Crisp white center vertical zipper stripe (#FFFFFF) + metallic gold pull tab
+    // FRONT: Crisp white center vertical zipper + gold zipper pull
     fCtx.fillStyle = '#ffffff';
     fCtx.fillRect(242, 0, 28, 416);
     fCtx.strokeStyle = '#090d16';
@@ -881,102 +883,84 @@ function createOutfitTextures(
     fCtx.fillRect(246, 58, 20, 34);
     fCtx.strokeRect(246, 58, 20, 34);
 
-    // Sculpted charcoal side track panels
+    // Charcoal black side accent stripes on orange jacket
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 7;
     fCtx.fillStyle = '#161820';
-    fCtx.beginPath();
-    fCtx.moveTo(62, 158);
-    fCtx.lineTo(132, 412);
-    fCtx.lineTo(62, 412);
-    fCtx.closePath();
-    fCtx.fill();
-    fCtx.stroke();
-    fCtx.beginPath();
-    fCtx.moveTo(450, 158);
-    fCtx.lineTo(380, 412);
-    fCtx.lineTo(450, 412);
-    fCtx.closePath();
-    fCtx.fill();
-    fCtx.stroke();
+    fCtx.fillRect(36, 152, 46, 260);
+    fCtx.strokeRect(36, 152, 46, 260);
+    fCtx.fillRect(430, 152, 46, 260);
+    fCtx.strokeRect(430, 152, 46, 260);
 
-    // BACK: Large vibrant Solar-Amber Cyclone Wind Crest!
+    // BACK: Bold Crimson-Red Uzumaki Spiral Crest!
     bCtx.strokeStyle = '#090d16';
     bCtx.lineWidth = 10;
-    bCtx.fillStyle = '#f59e0b';
+    bCtx.fillStyle = '#dc2626';
     bCtx.beginPath();
-    bCtx.arc(256, 276, 78, 0, Math.PI * 2);
+    bCtx.arc(256, 276, 76, 0, Math.PI * 2);
     bCtx.fill();
     bCtx.stroke();
-    bCtx.strokeStyle = '#161820';
+    bCtx.strokeStyle = '#f8fafc';
     bCtx.lineWidth = 10;
     bCtx.beginPath();
-    bCtx.arc(256, 276, 48, 0.2, Math.PI * 1.45);
+    bCtx.arc(256, 276, 46, 0.2, Math.PI * 1.65);
     bCtx.stroke();
     bCtx.beginPath();
-    bCtx.arc(256, 276, 22, Math.PI * 0.9, Math.PI * 2.2);
+    bCtx.arc(256, 276, 20, Math.PI * 0.9, Math.PI * 2.4);
     bCtx.stroke();
   } else if (heroId === 'vector') {
-    // VECTOR: Sleeveless open deep-burgundy armored vest with brass buttons over charcoal compression tank + amber lightning-coil emblem!
+    // LUFFY: Sleeveless open vivid crimson red vest (#dc2626) with brass gold buttons over bare chest with iconic X-scar + yellow waist sash!
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#be123c';
+      ctx.fillStyle = '#dc2626';
       ctx.fillRect(0, 0, 512, 512);
       addFabricGrain(ctx, 404);
       addCelShading(ctx);
     }
 
-    // FRONT: Open vest cutout revealing charcoal compression tank with glowing amber coil-bolt emblem
-    fCtx.fillStyle = '#1e293b';
-    fCtx.fillRect(172, 0, 168, 402);
+    // FRONT: Open red vest revealing bare chest with subtle iconic X-scar
+    fCtx.fillStyle = '#edbe96';
+    fCtx.fillRect(168, 0, 176, 402);
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 9;
-    fCtx.strokeRect(172, 0, 168, 402);
+    fCtx.strokeRect(168, 0, 176, 402);
 
-    // Charcoal tank neck trim & athletic muscle linework
-    fCtx.strokeStyle = '#38bdf8';
-    fCtx.lineWidth = 5;
+    // Iconic X-shaped battle scar on chest
+    fCtx.strokeStyle = '#b45348';
+    fCtx.lineWidth = 18;
+    fCtx.lineCap = 'round';
     fCtx.beginPath();
-    fCtx.arc(256, 18, 66, 0.12, Math.PI - 0.12);
+    fCtx.moveTo(202, 118);
+    fCtx.lineTo(310, 266);
+    fCtx.moveTo(310, 118);
+    fCtx.lineTo(202, 266);
     fCtx.stroke();
-
-    // Original Glowing Amber Lightning-Coil Emblem on compression tank
-    fCtx.fillStyle = '#facc15';
-    fCtx.strokeStyle = '#090d16';
+    fCtx.strokeStyle = '#e09a86';
     fCtx.lineWidth = 6;
-    fCtx.beginPath();
-    fCtx.moveTo(272, 118);
-    fCtx.lineTo(220, 214);
-    fCtx.lineTo(260, 214);
-    fCtx.lineTo(238, 312);
-    fCtx.lineTo(298, 198);
-    fCtx.lineTo(258, 198);
-    fCtx.closePath();
-    fCtx.fill();
     fCtx.stroke();
 
-    // Brass vest buttons & folded collar trim
-    fCtx.fillStyle = '#fbbf24';
+    // Brass gold vest buttons
+    fCtx.fillStyle = '#facc15';
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 5;
     for (const by of [96, 188, 282]) {
       fCtx.beginPath();
-      fCtx.arc(140, by, 16, 0, Math.PI * 2);
+      fCtx.arc(138, by, 16, 0, Math.PI * 2);
       fCtx.fill();
       fCtx.stroke();
       fCtx.beginPath();
-      fCtx.arc(372, by, 16, 0, Math.PI * 2);
+      fCtx.arc(374, by, 16, 0, Math.PI * 2);
       fCtx.fill();
       fCtx.stroke();
     }
 
-    // Braided metallic-gold coil waist sash
+    // Bright yellow pirate waist sash
     for (const ctx of [fCtx, bCtx]) {
       ctx.fillStyle = '#facc15';
       ctx.fillRect(0, 402, 512, 86);
       ctx.strokeStyle = '#090d16';
       ctx.lineWidth = 8;
       ctx.strokeRect(0, 402, 512, 86);
-      ctx.strokeStyle = '#b45309';
+      ctx.strokeStyle = '#ca8a04';
       ctx.lineWidth = 5;
       for (let x = 24; x < 512; x += 48) {
         ctx.beginPath();
@@ -986,92 +970,60 @@ function createOutfitTextures(
       }
     }
 
-    // BACK: Bold armored vest back seam + golden wing-bolt stencil
-    bCtx.strokeStyle = '#090d16';
+    // BACK: Clean crimson open vest seam
+    bCtx.strokeStyle = '#991b1b';
     bCtx.lineWidth = 8;
     bCtx.strokeRect(72, 48, 368, 326);
-    bCtx.fillStyle = '#fbbf24';
-    bCtx.beginPath();
-    bCtx.moveTo(256, 118);
-    bCtx.lineTo(318, 210);
-    bCtx.lineTo(256, 302);
-    bCtx.lineTo(194, 210);
-    bCtx.closePath();
-    bCtx.fill();
-    bCtx.stroke();
   } else if (heroId === 'aether') {
-    // AETHER-SIX: Sleek obsidian-indigo & royal-violet high-collar sovereign coat with platinum diamond clasp!
+    // GOJO: Sleek dark obsidian-navy high-collar Jujutsu uniform (#111827) with clean asymmetric closure & dark metallic button!
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#14132d';
+      ctx.fillStyle = '#111827';
       ctx.fillRect(0, 0, 512, 512);
       addFabricGrain(ctx, 505);
       addCelShading(ctx);
     }
 
-    // FRONT: Asymmetric diagonal coat closure + glowing lavender seam piping + platinum collar diamond pin
-    fCtx.fillStyle = '#1e1b4b';
+    // FRONT: Clean asymmetric dark uniform flap + subtle navy highlight edge
+    fCtx.fillStyle = '#172033';
     fCtx.beginPath();
-    fCtx.moveTo(196, 0);
+    fCtx.moveTo(202, 0);
     fCtx.lineTo(512, 0);
     fCtx.lineTo(512, 512);
     fCtx.lineTo(226, 512);
     fCtx.closePath();
     fCtx.fill();
 
-    fCtx.strokeStyle = '#090d16';
+    fCtx.strokeStyle = '#050811';
     fCtx.lineWidth = 9;
     fCtx.beginPath();
-    fCtx.moveTo(196, 0);
+    fCtx.moveTo(202, 0);
     fCtx.lineTo(226, 512);
     fCtx.stroke();
 
-    // Glowing lavender/cyan prism seam piping
-    fCtx.strokeStyle = '#a855f7';
-    fCtx.lineWidth = 5;
-    fCtx.beginPath();
-    fCtx.moveTo(212, 0);
-    fCtx.lineTo(242, 512);
-    fCtx.stroke();
-
-    // Platinum diamond collar clasp + twin sleeve shoulder straps
-    fCtx.fillStyle = '#e2e8f0';
-    fCtx.strokeStyle = '#090d16';
+    // Subtle dark-bronze Jujutsu swirl button at collar
+    fCtx.fillStyle = '#94a3b8';
+    fCtx.strokeStyle = '#050811';
     fCtx.lineWidth = 6;
     fCtx.beginPath();
-    fCtx.moveTo(224, 34);
-    fCtx.lineTo(252, 62);
-    fCtx.lineTo(224, 90);
-    fCtx.lineTo(196, 62);
-    fCtx.closePath();
+    fCtx.arc(224, 62, 22, 0, Math.PI * 2);
     fCtx.fill();
     fCtx.stroke();
 
-    // Waist trim belt
+    // Clean sleek dark waist hem
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 414, 512, 62);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(0, 414, 512, 62);
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(0, 424, 512, 56);
     }
 
-    // BACK: Crisp sovereign prism geometric emblem
-    bCtx.strokeStyle = '#a855f7';
-    bCtx.lineWidth = 7;
+    // BACK: Subtle minimalist seam
+    bCtx.strokeStyle = '#1e293b';
+    bCtx.lineWidth = 6;
     bCtx.beginPath();
-    bCtx.moveTo(256, 108);
-    bCtx.lineTo(334, 224);
-    bCtx.lineTo(256, 340);
-    bCtx.lineTo(178, 224);
-    bCtx.closePath();
-    bCtx.stroke();
-    bCtx.strokeStyle = '#38bdf8';
-    bCtx.lineWidth = 4;
-    bCtx.beginPath();
-    bCtx.arc(256, 224, 40, 0, Math.PI * 2);
+    bCtx.moveTo(256, 32);
+    bCtx.lineTo(256, 420);
     bCtx.stroke();
   } else {
-    // KENSAI: Open midnight-pine armored ronin haori coat over dark-charcoal under-tunic + ribbed jade-emerald & gold obi sash!
+    // ZORO: Open dark forest-green swordsman coat (#064e3b) + ribbed moss-green haramaki obi waist sash (#16a34a) + crimson accent tie!
     for (const ctx of [fCtx, bCtx]) {
       ctx.fillStyle = '#064e3b';
       ctx.fillRect(0, 0, 512, 512);
@@ -1079,8 +1031,8 @@ function createOutfitTextures(
       addCelShading(ctx);
     }
 
-    // FRONT: Open coat lapels revealing dark-charcoal armored under-tunic with diagonal emerald energy seam
-    fCtx.fillStyle = '#111827';
+    // FRONT: Open green robe lapels revealing athletic chest & diagonal battle scar
+    fCtx.fillStyle = '#f1caa8';
     fCtx.beginPath();
     fCtx.moveTo(156, 0);
     fCtx.lineTo(356, 0);
@@ -1092,22 +1044,17 @@ function createOutfitTextures(
     fCtx.lineWidth = 8;
     fCtx.stroke();
 
-    // Diagonal silver-emerald chest strap across armored under-tunic
-    fCtx.strokeStyle = '#34d399';
-    fCtx.lineWidth = 10;
+    // Iconic diagonal chest scar across torso
+    fCtx.strokeStyle = '#9f4a40';
+    fCtx.lineWidth = 11;
+    fCtx.lineCap = 'round';
     fCtx.beginPath();
-    fCtx.moveTo(174, 34);
-    fCtx.lineTo(314, 342);
-    fCtx.stroke();
-    fCtx.strokeStyle = '#090d16';
-    fCtx.lineWidth = 4;
-    fCtx.beginPath();
-    fCtx.moveTo(166, 34);
-    fCtx.lineTo(306, 342);
+    fCtx.moveTo(178, 36);
+    fCtx.lineTo(308, 336);
     fCtx.stroke();
 
-    // Folded silver-lined emerald coat lapels
-    fCtx.fillStyle = '#047857';
+    // Folded forest-green robe lapels
+    fCtx.fillStyle = '#065f46';
     fCtx.strokeStyle = '#090d16';
     fCtx.lineWidth = 8;
     fCtx.beginPath();
@@ -1127,39 +1074,32 @@ function createOutfitTextures(
     fCtx.fill();
     fCtx.stroke();
 
-    // Thick ribbed jade-emerald & gold geometric obi waist belt
+    // Thick ribbed green haramaki waist sash + crimson tie sash
     for (const ctx of [fCtx, bCtx]) {
-      ctx.fillStyle = '#10b981';
-      ctx.fillRect(0, 372, 512, 124);
-      ctx.strokeStyle = '#065f46';
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(0, 368, 512, 128);
+      ctx.strokeStyle = '#14532d';
       ctx.lineWidth = 6;
-      for (let ry = 392; ry < 490; ry += 20) {
+      for (let ry = 388; ry < 490; ry += 20) {
         ctx.beginPath();
         ctx.moveTo(0, ry);
         ctx.lineTo(512, ry);
         ctx.stroke();
       }
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(0, 424, 512, 14);
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(0, 424, 512, 18);
       ctx.strokeStyle = '#090d16';
       ctx.lineWidth = 8;
-      ctx.strokeRect(0, 372, 512, 124);
+      ctx.strokeRect(0, 368, 512, 128);
     }
 
-    // BACK: Three-blade geometric ronin crest in jade & gold
-    bCtx.strokeStyle = '#34d399';
-    bCtx.lineWidth = 8;
+    // BACK: Clean dark green coat seam
+    bCtx.strokeStyle = '#022c22';
+    bCtx.lineWidth = 7;
     bCtx.beginPath();
-    bCtx.arc(256, 204, 78, 0, Math.PI * 2);
+    bCtx.moveTo(256, 24);
+    bCtx.lineTo(256, 368);
     bCtx.stroke();
-    for (const ang of [-0.52, 0, 0.52]) {
-      bCtx.save();
-      bCtx.translate(256, 204);
-      bCtx.rotate(ang);
-      bCtx.fillStyle = '#e2e8f0';
-      bCtx.fillRect(-6, -64, 12, 128);
-      bCtx.restore();
-    }
   }
 
   // Subtle fabric weave bump map
@@ -1364,30 +1304,77 @@ function buildCoreBlockSkeleton(
   const tH = cfg.torsoSize ? cfg.torsoSize[1] : 0.64;
   const tD = cfg.torsoSize ? cfg.torsoSize[2] : 0.34;
 
-  // Pelvis / Hip Block
-  hips.add(
-    makeMesh(
-      tracker.geo(new THREE.BoxGeometry(tW * 0.92, 0.19, tD * 0.94)),
-      pantsMat,
-      [0, 0.01, 0],
-    ),
-  );
-  // Sculpted Waist Belt Band
-  hips.add(
-    makeMesh(
-      tracker.geo(new THREE.BoxGeometry(tW * 0.98, 0.11, tD * 1.04)),
-      beltMat,
-      [0, 0.09, 0],
-    ),
-  );
+  // Sculpted Oval Pelvis / Hip Core (elliptical tapered waist-to-hip anatomy)
+  const pelvisGeo = tracker.geo(new THREE.CylinderGeometry(0.46, 0.42, 0.21, 18));
+  pelvisGeo.scale(tW * 0.96, 1, tD * 1.02);
+  hips.add(makeMesh(pelvisGeo, pantsMat, [0, 0.015, 0]));
+
+  // Sculpted Contoured Waist Belt Band (smooth rounded oval profile)
+  const beltGeo = tracker.geo(new THREE.CylinderGeometry(0.5, 0.49, 0.115, 20));
+  beltGeo.scale(tW * 0.99, 1, tD * 1.08);
+  hips.add(makeMesh(beltGeo, beltMat, [0, 0.095, 0]));
 
   // TORSO PIVOT
   const torso = new THREE.Group();
   torso.position.set(0, 0.14, 0);
   hips.add(torso);
 
-  // Sculpted Block-Rig Torso: material slot 5 = FRONT (-Z), slot 4 = BACK (+Z)
-  const torsoGeo = tracker.geo(new THREE.BoxGeometry(tW, tH, tD));
+  // Vertex-Sculpted Athletic V-Taper Torso:
+  // Preserves all 6 BoxGeometry material groups (slot 5 = FRONT -Z, slot 4 = BACK +Z) so outfit CanvasTextures stay razor-sharp
+  // while sculpting broad shoulders, pectoral contour, ribcage curvature & lean athletic waist!
+  const torsoGeo = tracker.geo(new THREE.BoxGeometry(tW, tH, tD, 12, 12, 8));
+  {
+    const pos = torsoGeo.attributes.position;
+    const hw = tW * 0.5;
+    const hh = tH * 0.5;
+    const hd = tD * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const nx = vx / hw;
+      const ny = vy / hh; // -1 (waist) .. +1 (shoulders)
+      const nz = vz / hd;
+
+      // Athletic V-taper: narrower waist (0.80x), fuller upper chest/shoulders (1.09x), subtle trapezius slope at very top
+      const y01 = THREE.MathUtils.clamp((ny + 1) * 0.5, 0, 1);
+      const widthScale =
+        y01 < 0.82
+          ? 0.8 + 0.29 * Math.pow(Math.max(0, y01 / 0.82), 0.85)
+          : 1.09 - 0.14 * ((y01 - 0.82) / 0.18);
+      const depthScale = 0.86 + 0.2 * Math.sin(y01 * Math.PI * 0.82);
+
+      // Soften sharp 90-degree box corners into anatomical rounded ribcage / torso cross-section
+      const horizR = Math.hypot(nx, nz);
+      let rx = nx;
+      let rz = nz;
+      if (horizR > 0.0001) {
+        const roundFactor = 0.34;
+        const unitX = nx / horizR;
+        const unitZ = nz / horizR;
+        const boxEdge = Math.max(Math.abs(nx), Math.abs(nz));
+        rx = THREE.MathUtils.lerp(nx, unitX * boxEdge, roundFactor);
+        rz = THREE.MathUtils.lerp(nz, unitZ * boxEdge, roundFactor);
+      }
+
+      // Subtle pectoral chest projection (-Z) and upper back lats (+Z)
+      const chestBell = Math.exp(-Math.pow((ny - 0.36) / 0.44, 2)) * Math.max(0, 1 - nx * nx * 0.72);
+      const pecPush = nz < -0.3 ? -0.028 * chestBell * Math.abs(nz) : 0;
+      const backPush = nz > 0.3 ? 0.018 * chestBell * Math.abs(nz) : 0;
+
+      // Subtle trapezius top-edge rounding
+      const topRound = ny > 0.78 ? -0.022 * Math.pow((ny - 0.78) / 0.22, 2) * (nx * nx * 0.85 + nz * nz * 0.45) : 0;
+
+      pos.setXYZ(
+        i,
+        rx * hw * widthScale,
+        vy + topRound,
+        rz * hd * depthScale + pecPush + backPush,
+      );
+    }
+    pos.needsUpdate = true;
+    torsoGeo.computeVertexNormals();
+  }
   torso.add(
     makeMesh(
       torsoGeo,
@@ -1403,24 +1390,81 @@ function buildCoreBlockSkeleton(
     ),
   );
 
+  // Subtle Sculpted Trapezius / Collarbone Bridge into Neck
+  const trapGeo = tracker.geo(new THREE.CylinderGeometry(0.12, tW * 0.34, 0.08, 14));
+  trapGeo.scale(1.0, 1, 0.58);
+  torso.add(makeMesh(trapGeo, sideSuitMat, [0, tH + 0.02, 0.01]));
+
   // HEAD PIVOT (Strict Forward -Z Face Material on Slot 5, guaranteed upright neutral rotation!)
   const head = new THREE.Group();
   head.position.set(0, tH + 0.24, 0);
   head.rotation.set(0, 0, 0);
   torso.add(head);
 
-  // Sculpted Neck
+  // Sculpted Athletic Neck with subtle taper
   head.add(
     makeMesh(
-      tracker.geo(new THREE.CylinderGeometry(0.09, 0.105, 0.16, 12)),
+      tracker.geo(new THREE.CylinderGeometry(0.084, 0.104, 0.175, 14)),
       skinMat,
-      [0, -0.2, 0],
+      [0, -0.2, 0.01],
     ),
   );
 
-  // Crisp Chunky Rounded-Feel Block Head:
-  // Slot 5 (-Z) receives the 512x512 Anime Face CanvasTexture strictly aligned with chest & forward movement!
-  const headGeo = tracker.geo(new THREE.BoxGeometry(0.45, 0.46, 0.43));
+  // Vertex-Sculpted Realistic Stylized Oval Anime Head:
+  // Starts from a subdivided BoxGeometry so Slot 5 (-Z) maps the 512x512 Anime Face CanvasTexture seamlessly
+  // with ZERO rectangular seams, while spherizing & sculpting an oval cranium, tapered anime jawline/chin, and 3D nose bridge!
+  const headGeo = tracker.geo(new THREE.BoxGeometry(0.45, 0.46, 0.43, 14, 14, 14));
+  {
+    const pos = headGeo.attributes.position;
+    const hx = 0.225;
+    const hy = 0.23;
+    const hz = 0.215;
+    for (let i = 0; i < pos.count; i++) {
+      const nx = pos.getX(i) / hx;
+      const ny = pos.getY(i) / hy;
+      const nz = pos.getZ(i) / hz;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const sx = nx / len;
+      const sy = ny / len;
+      const sz = nz / len;
+
+      // High spherization (0.86) turns the box smoothly into an anatomical oval cranium
+      const sph = ny > 0 ? 0.92 : 0.82;
+      let ox = THREE.MathUtils.lerp(nx, sx, sph);
+      let oy = THREE.MathUtils.lerp(ny, sy, sph);
+      let oz = THREE.MathUtils.lerp(nz, sz, sph);
+
+      // Taper lower cheeks & jawline smoothly toward a defined anime chin
+      if (oy < -0.05) {
+        const jawT = THREE.MathUtils.clamp((-oy - 0.05) / 0.95, 0, 1);
+        const jawWidth = 1.0 - 0.32 * Math.pow(jawT, 1.35);
+        ox *= jawWidth;
+        // Subtle forward chin contour on front (-Z), tucked under-jaw on back (+Z)
+        if (oz < 0) {
+          oz *= 1.0 - 0.12 * jawT * jawT;
+          oz -= 0.06 * Math.exp(-Math.pow(ox / 0.42, 2)) * Math.sin(jawT * Math.PI);
+        } else {
+          oz *= 1.0 - 0.22 * jawT;
+        }
+      }
+
+      // Gentle brow & cranium rounding
+      if (oy > 0.15) {
+        ox *= 1.0 - 0.04 * oy;
+      }
+
+      // Subtle sculpted 3D anime nose ridge right on the front (-Z) face
+      if (oz < -0.62) {
+        const noseX = Math.exp(-Math.pow(ox / 0.13, 2));
+        const noseY = Math.exp(-Math.pow((oy + 0.09) / 0.2, 2));
+        oz -= 0.085 * noseX * noseY;
+      }
+
+      pos.setXYZ(i, ox * hx * 1.02, oy * hy * 1.05, oz * hz * 1.02);
+    }
+    pos.needsUpdate = true;
+    headGeo.computeVertexNormals();
+  }
   head.add(
     makeMesh(
       headGeo,
@@ -1435,29 +1479,31 @@ function buildCoreBlockSkeleton(
       [0, 0, 0],
     ),
   );
-  // Subtle rounded cranium top dome & side ears so silhouette reads smooth & stylized (never clips -Z face!)
-  head.add(
-    makeMesh(
-      tracker.geo(new THREE.SphereGeometry(0.225, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.46)),
-      skinMat,
-      [0, 0.13, 0.01],
-    ),
-  );
-  const earGeo = tracker.geo(new THREE.BoxGeometry(0.055, 0.11, 0.08));
-  head.add(makeMesh(earGeo, skinMat, [-0.24, -0.02, 0.01]));
-  head.add(makeMesh(earGeo, skinMat, [0.24, -0.02, 0.01]));
+
+  // Sculpted Rounded Anime Ears (angled slightly outward & back)
+  const earGeo = tracker.geo(new THREE.SphereGeometry(0.052, 10, 8));
+  earGeo.scale(0.52, 1.18, 0.72);
+  head.add(makeMesh(earGeo, skinMat, [-0.215, -0.015, 0.02], [0, -0.25, 0.12]));
+  head.add(makeMesh(earGeo, skinMat, [0.215, -0.015, 0.02], [0, 0.25, -0.12]));
 
   const hairPivot = new THREE.Group();
   head.add(hairPivot);
 
-  // ARTICULATED ARMS (Top-Joint Shoulders & Elbows!)
-  const armX = tW * 0.5 + 0.125;
-  const shY = tH - 0.1;
-  const upperArmGeo = tracker.geo(new THREE.BoxGeometry(0.21, 0.31, 0.22));
-  const lowerArmGeo = tracker.geo(new THREE.BoxGeometry(0.19, 0.3, 0.2));
-  const jointCapGeo = tracker.geo(new THREE.SphereGeometry(0.115, 12, 10));
+  // ARTICULATED REALISTIC ARMS (Sculpted Deltoids, Tapered Biceps/Forearms, Rounded Elbows & Sculpted Fists!)
+  const armX = tW * 0.5 + 0.088;
+  const shY = tH - 0.095;
+  const deltoidGeo = tracker.geo(new THREE.SphereGeometry(0.106, 14, 12));
+  deltoidGeo.scale(0.96, 1.08, 0.96);
+  const upperArmGeo = tracker.geo(new THREE.CylinderGeometry(0.096, 0.082, 0.30, 14));
+  const elbowCapGeo = tracker.geo(new THREE.SphereGeometry(0.081, 10, 8));
+  const lowerArmGeo = tracker.geo(new THREE.CylinderGeometry(0.083, 0.066, 0.29, 14));
   const gSz = cfg.gloveSize ?? [0.21, 0.21, 0.21];
-  const fistGeo = tracker.geo(new THREE.BoxGeometry(gSz[0], gSz[1], gSz[2]));
+  const gScale = gSz[0] / 0.21;
+  const palmGeo = tracker.geo(new THREE.SphereGeometry(0.09 * gScale, 12, 10));
+  palmGeo.scale(0.92, 1.04, 1.06);
+  const fingerCurlGeo = tracker.geo(new THREE.SphereGeometry(0.066 * gScale, 10, 8));
+  fingerCurlGeo.scale(1.02, 0.72, 0.88);
+  const thumbGeo = tracker.geo(new THREE.CylinderGeometry(0.025 * gScale, 0.03 * gScale, 0.082 * gScale, 8));
   const cuffMat = cfg.cuffColor
     ? tracker.mat(
         new THREE.MeshStandardMaterial({
@@ -1469,43 +1515,67 @@ function buildCoreBlockSkeleton(
         }),
       )
     : null;
-  const cuffGeo = cuffMat ? tracker.geo(new THREE.BoxGeometry(0.215, 0.095, 0.225)) : null;
+  const cuffGeo = cuffMat
+    ? tracker.geo(new THREE.CylinderGeometry(0.084, 0.078, 0.095, 14))
+    : null;
+
+  const buildSculptedFist = (target: THREE.Group, isRight: boolean, yOffset: number) => {
+    const side = isRight ? -1 : 1; // thumb sits on inner side of hand
+    target.add(makeMesh(palmGeo, gloveMat, [0, yOffset, 0]));
+    target.add(makeMesh(fingerCurlGeo, gloveMat, [0, yOffset - 0.044 * gScale, -0.024 * gScale]));
+    target.add(
+      makeMesh(
+        thumbGeo,
+        gloveMat,
+        [side * 0.062 * gScale, yOffset - 0.014 * gScale, -0.044 * gScale],
+        [0.42, 0, side * 0.36],
+      ),
+    );
+  };
 
   const lShoulder = new THREE.Group();
   lShoulder.position.set(-armX, shY, 0);
   torso.add(lShoulder);
-  lShoulder.add(makeMesh(jointCapGeo, upperArmMat, [0, -0.02, 0]));
-  lShoulder.add(makeMesh(upperArmGeo, upperArmMat, [0, -0.15, 0]));
+  lShoulder.add(makeMesh(deltoidGeo, upperArmMat, [0.008, -0.02, 0]));
+  lShoulder.add(makeMesh(upperArmGeo, upperArmMat, [0, -0.155, 0]));
 
   const lElbow = new THREE.Group();
   lElbow.position.set(0, -0.31, 0);
   lShoulder.add(lElbow);
-  lElbow.add(makeMesh(lowerArmGeo, lowerArmMat, [0, -0.15, 0]));
+  lElbow.add(makeMesh(elbowCapGeo, lowerArmMat, [0, 0, 0]));
+  lElbow.add(makeMesh(lowerArmGeo, lowerArmMat, [0, -0.145, 0]));
   if (cuffMat && cuffGeo) lElbow.add(makeMesh(cuffGeo, cuffMat, [0, -0.24, 0]));
-  lElbow.add(makeMesh(fistGeo, gloveMat, [0, -0.33, 0]));
+  buildSculptedFist(lElbow, false, -0.33);
 
   const rShoulder = new THREE.Group();
   rShoulder.position.set(armX, shY, 0);
   torso.add(rShoulder);
-  rShoulder.add(makeMesh(jointCapGeo, upperArmMat, [0, -0.02, 0]));
-  rShoulder.add(makeMesh(upperArmGeo, upperArmMat, [0, -0.15, 0]));
+  rShoulder.add(makeMesh(deltoidGeo, upperArmMat, [-0.01, -0.02, 0]));
+  rShoulder.add(makeMesh(upperArmGeo, upperArmMat, [0, -0.155, 0]));
 
   const rElbow = new THREE.Group();
   rElbow.position.set(0, -0.31, 0);
   rShoulder.add(rElbow);
-  rElbow.add(makeMesh(lowerArmGeo, lowerArmMat, [0, -0.15, 0]));
+  rElbow.add(makeMesh(elbowCapGeo, lowerArmMat, [0, 0, 0]));
+  rElbow.add(makeMesh(lowerArmGeo, lowerArmMat, [0, -0.145, 0]));
   if (cuffMat && cuffGeo) rElbow.add(makeMesh(cuffGeo, cuffMat, [0, -0.24, 0]));
 
   const rFistGroup = new THREE.Group();
   rFistGroup.position.set(0, -0.33, 0);
   rElbow.add(rFistGroup);
-  rFistGroup.add(makeMesh(fistGeo, gloveMat, [0, 0, 0]));
+  buildSculptedFist(rFistGroup, true, 0);
 
-  // ARTICULATED LEGS (Top-Joint Hips & Knees; Boots rest strictly at Y = 0!)
-  const legX = tW * 0.26;
-  const upperLegGeo = tracker.geo(new THREE.BoxGeometry(0.24, 0.4, 0.26));
-  const lowerLegGeo = tracker.geo(new THREE.BoxGeometry(0.225, 0.36, 0.25));
-  const bootGeo = tracker.geo(new THREE.BoxGeometry(0.25, 0.16, 0.34));
+  // ARTICULATED REALISTIC LEGS (Sculpted Athletic Thighs, Rounded Knees, Tapered Calves & Contoured Boots resting strictly at Y = 0!)
+  const legX = tW * 0.255;
+  const hipJointGeo = tracker.geo(new THREE.SphereGeometry(0.122, 12, 10));
+  const upperLegGeo = tracker.geo(new THREE.CylinderGeometry(0.122, 0.095, 0.39, 14));
+  const kneeCapGeo = tracker.geo(new THREE.SphereGeometry(0.092, 10, 8));
+  const lowerLegGeo = tracker.geo(new THREE.CylinderGeometry(0.096, 0.072, 0.35, 14));
+  const bootAnkleGeo = tracker.geo(new THREE.CylinderGeometry(0.088, 0.098, 0.14, 14));
+  const bootToeGeo = tracker.geo(new THREE.SphereGeometry(0.105, 12, 10));
+  bootToeGeo.scale(1.02, 0.62, 1.48);
+  const bootSoleGeo = tracker.geo(new THREE.CylinderGeometry(0.108, 0.114, 0.044, 14));
+  bootSoleGeo.scale(1.02, 1, 1.54);
   const bootTrimMat = cfg.bootTrimColor
     ? tracker.mat(
         new THREE.MeshStandardMaterial({
@@ -1517,16 +1587,21 @@ function buildCoreBlockSkeleton(
         }),
       )
     : null;
-  const bootTrimGeo = bootTrimMat ? tracker.geo(new THREE.BoxGeometry(0.255, 0.065, 0.275)) : null;
+  const bootTrimGeo = bootTrimMat
+    ? tracker.geo(new THREE.CylinderGeometry(0.096, 0.092, 0.068, 14))
+    : null;
   const shortsCuffMat = cfg.shortsCuffColor
     ? tracker.mat(new THREE.MeshStandardMaterial({color: cfg.shortsCuffColor, roughness: 0.85}))
     : null;
-  const shortsCuffGeo = shortsCuffMat ? tracker.geo(new THREE.BoxGeometry(0.265, 0.085, 0.285)) : null;
+  const shortsCuffGeo = shortsCuffMat
+    ? tracker.geo(new THREE.CylinderGeometry(0.112, 0.118, 0.085, 14))
+    : null;
 
   const buildLeg = (sideX: number) => {
     const hip = new THREE.Group();
     hip.position.set(sideX, -0.06, 0);
     hips.add(hip);
+    hip.add(makeMesh(hipJointGeo, pantsMat, [0, -0.02, 0]));
     hip.add(makeMesh(upperLegGeo, pantsMat, [0, -0.2, 0]));
     if (shortsCuffMat && shortsCuffGeo) {
       hip.add(makeMesh(shortsCuffGeo, shortsCuffMat, [0, -0.36, 0]));
@@ -1535,16 +1610,16 @@ function buildCoreBlockSkeleton(
     const knee = new THREE.Group();
     knee.position.set(0, -0.41, 0);
     hip.add(knee);
-    // Lower leg uses skin for Vector's shorts, pants otherwise
     const calfMat = cfg.heroId === 'vector' ? skinMat : pantsMat;
+    knee.add(makeMesh(kneeCapGeo, calfMat, [0, -0.01, -0.01]));
     knee.add(makeMesh(lowerLegGeo, calfMat, [0, -0.18, 0]));
     if (bootTrimMat && bootTrimGeo) {
       knee.add(makeMesh(bootTrimGeo, bootTrimMat, [0, -0.24, 0]));
     }
-    const bootMats = bootSoleMat
-      ? [bootMat, bootMat, bootMat, bootSoleMat, bootMat, bootMat]
-      : bootMat;
-    knee.add(makeMesh(bootGeo, bootMats, [0, -0.37, -0.03]));
+    // Contoured Multi-Part Boot / Sandal (Ankle + Rounded Toe Box + Rugged Sole)
+    knee.add(makeMesh(bootAnkleGeo, bootMat, [0, -0.34, 0.01]));
+    knee.add(makeMesh(bootToeGeo, bootMat, [0, -0.385, -0.045]));
+    knee.add(makeMesh(bootSoleGeo, bootSoleMat ?? bootMat, [0, -0.43, -0.035]));
     return {hip, knee};
   };
 
@@ -1593,19 +1668,29 @@ function createCurvedKatana(
     new THREE.MeshStandardMaterial({color: '#0f172a', roughness: 0.7}),
   );
   const guardMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: guardColor, metalness: 0.88, roughness: 0.2}),
+    new THREE.MeshStandardMaterial({color: guardColor, metalness: 0.92, roughness: 0.16}),
   );
   const bladeMat = tracker.mat(
     new THREE.MeshStandardMaterial({
       color: bladeColor,
       emissive: edgeGlowColor,
-      emissiveIntensity: 0.32,
-      metalness: 0.92,
-      roughness: 0.12,
+      emissiveIntensity: 0.42,
+      metalness: 0.95,
+      roughness: 0.09,
     }),
   );
   const edgeMat = tracker.mat(
     new THREE.MeshBasicMaterial({color: edgeGlowColor, toneMapped: false}),
+  );
+  const hamonAuraMat = tracker.mat(
+    new THREE.MeshBasicMaterial({
+      color: edgeGlowColor,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }),
   );
 
   // Wrapped hilt + diamond cord ribs + pommel cap
@@ -1615,81 +1700,70 @@ function createCurvedKatana(
   }
   grp.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 8)), guardMat, [0, -0.39, 0]));
 
-  // Round sculpted handguard (tsuba)
-  grp.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.072, 0.072, 0.022, 14)), guardMat, [0, -0.04, 0]));
+  // Ornate sculpted handguard (tsuba) + raised bevel gold rim
+  grp.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.075, 0.075, 0.022, 16)), guardMat, [0, -0.04, 0]));
+  grp.add(makeMesh(tracker.geo(new THREE.TorusGeometry(0.076, 0.011, 6, 16)), guardMat, [0, -0.04, 0], [Math.PI / 2, 0, 0], false));
 
-  // 3-Segment Gently Curved Metallic Katana Blade!
+  // 3-Segment Gently Curved Metallic Katana Blade + Luminous Anime Hamon Edge Aura!
   const seg1 = new THREE.Group();
   seg1.position.set(0, -0.03, 0);
   seg1.rotation.x = 0.04;
-  seg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.026, 0.5, 0.072)), bladeMat, [0, 0.25, 0]));
-  seg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.012, 0.5, 0.018)), edgeMat, [0, 0.25, -0.038], undefined, false));
+  seg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.026, 0.5, 0.074)), bladeMat, [0, 0.25, 0]));
+  seg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.014, 0.5, 0.022)), edgeMat, [0, 0.25, -0.04], undefined, false));
+  seg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.048, 0.5, 0.11)), hamonAuraMat, [0, 0.25, -0.01], undefined, false));
   grp.add(seg1);
 
   const seg2 = new THREE.Group();
   seg2.position.set(0, 0.49, 0);
   seg2.rotation.x = 0.065;
-  seg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.024, 0.5, 0.066)), bladeMat, [0, 0.25, 0]));
-  seg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.011, 0.5, 0.016)), edgeMat, [0, 0.25, -0.035], undefined, false));
+  seg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.024, 0.5, 0.068)), bladeMat, [0, 0.25, 0]));
+  seg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.013, 0.5, 0.02)), edgeMat, [0, 0.25, -0.037], undefined, false));
+  seg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.044, 0.5, 0.1)), hamonAuraMat, [0, 0.25, -0.01], undefined, false));
   seg1.add(seg2);
 
   const seg3 = new THREE.Group();
   seg3.position.set(0, 0.49, 0);
   seg3.rotation.x = 0.085;
   // Tapered curved tip
-  seg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.02, 0.42, 0.056)), bladeMat, [0, 0.21, 0]));
-  seg3.add(makeMesh(tracker.geo(new THREE.ConeGeometry(0.032, 0.14, 4)), bladeMat, [0, 0.48, 0], [0, Math.PI / 4, 0]));
-  seg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.01, 0.44, 0.015)), edgeMat, [0, 0.22, -0.03], undefined, false));
+  seg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.02, 0.42, 0.058)), bladeMat, [0, 0.21, 0]));
+  seg3.add(makeMesh(tracker.geo(new THREE.ConeGeometry(0.034, 0.15, 4)), bladeMat, [0, 0.48, 0], [0, Math.PI / 4, 0]));
+  seg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.012, 0.44, 0.018)), edgeMat, [0, 0.22, -0.032], undefined, false));
+  seg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.04, 0.44, 0.088)), hamonAuraMat, [0, 0.22, -0.01], undefined, false));
   seg2.add(seg3);
 
   return grp;
 }
 
 // ============================================================================
-// 1. TITAN-ZERO — Electric Cobalt & Pearl-Silver Caped Striker
+// 1. SAITAMA — Caped Baldy (Hero Yellow Jumpsuit, Red Gloves/Boots, Shiny Bald Dome & Flowing White Cape!)
 // ============================================================================
 export function buildTitanZeroRig(): HeroRigHandles {
   const tracker = new RigResourceTracker();
   const sk = buildCoreBlockSkeleton(
     {
       heroId: 'titan',
-      suitColor: '#2563eb',
-      pantsColor: '#1d4ed8',
-      sleeveUpperColor: '#2563eb',
-      sleeveLowerColor: '#df1e26',
-      gloveColor: '#df1e26',
-      gloveSize: [0.27, 0.27, 0.27], // Oversized vivid crimson gauntlets!
-      gloveRoughness: 0.38,
-      bootColor: '#df1e26',
+      suitColor: '#facc15',
+      pantsColor: '#eab308',
+      sleeveUpperColor: '#facc15',
+      sleeveLowerColor: '#dc2626',
+      gloveColor: '#dc2626',
+      gloveSize: [0.27, 0.27, 0.27], // Iconic oversized vivid crimson gloves!
+      gloveRoughness: 0.34,
+      bootColor: '#dc2626',
       bootSoleColor: '#18181b',
-      bootRoughness: 0.38,
-      bootTrimColor: '#ffffff', // Tall crimson boots with crisp arctic-white cuffs
-      skinColor: '#f5c7a3',
+      bootRoughness: 0.34,
+      bootTrimColor: '#ffffff', // Tall red boots with crisp white cuffs
+      skinColor: '#f0be96',
       beltColor: '#141418',
       nightFabricLift: true,
-      cuffColor: '#df1e26',
+      cuffColor: '#dc2626',
     },
     tracker,
   );
 
-  // Sleek brushed-titanium brow crown + short cropped silver-white hero flattop (clean-room silhouette!)
-  const silverHairMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#e2e8f0', roughness: 0.35, metalness: 0.25}),
-  );
-  const browTrimMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#94a3b8', metalness: 0.85, roughness: 0.2}),
-  );
+  // Gold metallic accent material for cape clasps & belt buckle (sculpted oval head itself forms Saitama's clean bald cranium!)
   const goldAccentMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#f5b800', metalness: 0.7, roughness: 0.25}),
-  );
-  sk.hairPivot.add(
-    makeMesh(tracker.geo(new THREE.BoxGeometry(0.46, 0.11, 0.44)), silverHairMat, [0, 0.24, 0.01]),
-  );
-  sk.hairPivot.add(
-    makeMesh(tracker.geo(new THREE.BoxGeometry(0.47, 0.055, 0.46)), browTrimMat, [0, 0.17, 0]),
-  );
-  sk.hairPivot.add(
-    makeMesh(tracker.geo(new THREE.BoxGeometry(0.08, 0.14, 0.06)), goldAccentMat, [0, 0.24, -0.23]),
+    new THREE.MeshStandardMaterial({color: '#f5b800', metalness: 0.8, roughness: 0.2}),
   );
 
   // Toggleable dark gradient "Serious Shadow" plane right across upper forehead & eyes for Q/R/X/Intro!
@@ -1697,12 +1771,17 @@ export function buildTitanZeroRig(): HeroRigHandles {
   shadowCanvas.width = 128;
   shadowCanvas.height = 128;
   const sCtx = shadowCanvas.getContext('2d')!;
-  const sg = sCtx.createLinearGradient(0, 0, 0, 128);
-  sg.addColorStop(0, 'rgba(6, 7, 16, 0.96)');
-  sg.addColorStop(0.62, 'rgba(8, 10, 22, 0.84)');
+  sCtx.save();
+  sCtx.beginPath();
+  sCtx.ellipse(64, 54, 58, 52, 0, 0, Math.PI * 2);
+  sCtx.clip();
+  const sg = sCtx.createLinearGradient(0, 4, 0, 114);
+  sg.addColorStop(0, 'rgba(6, 7, 16, 0.94)');
+  sg.addColorStop(0.58, 'rgba(8, 10, 22, 0.82)');
   sg.addColorStop(1, 'rgba(8, 10, 22, 0.0)');
   sCtx.fillStyle = sg;
   sCtx.fillRect(0, 0, 128, 128);
+  sCtx.restore();
   const shadowTex = tracker.tex(new THREE.CanvasTexture(shadowCanvas));
   shadowTex.flipY = true;
   shadowTex.center.set(0.5, 0.5);
@@ -1716,9 +1795,9 @@ export function buildTitanZeroRig(): HeroRigHandles {
     }),
   );
   const seriousShadowPlane = makeMesh(
-    tracker.geo(new THREE.PlaneGeometry(0.46, 0.24)),
+    tracker.geo(new THREE.PlaneGeometry(0.36, 0.2)),
     seriousShadowMat,
-    [0, 0.095, -0.222],
+    [0, 0.088, -0.228],
     [0, Math.PI, 0],
     false,
   );
@@ -1736,13 +1815,20 @@ export function buildTitanZeroRig(): HeroRigHandles {
   seriousEyeGlint.visible = false;
   sk.head.add(seriousEyeGlint);
 
-  // Chunky metallic gold octagon belt buckle
+  // Sculpted metallic gold belt buckle with raised outer bevel ring
   sk.hips.add(
     makeMesh(
-      tracker.geo(new THREE.CylinderGeometry(0.105, 0.105, 0.06, 8)),
+      tracker.geo(new THREE.CylinderGeometry(0.108, 0.108, 0.055, 16)),
       goldAccentMat,
       [0, 0.09, -0.19],
       [Math.PI / 2, 0, 0],
+    ),
+  );
+  sk.hips.add(
+    makeMesh(
+      tracker.geo(new THREE.TorusGeometry(0.108, 0.018, 8, 18)),
+      goldAccentMat,
+      [0, 0.09, -0.215],
     ),
   );
 
@@ -1757,25 +1843,15 @@ export function buildTitanZeroRig(): HeroRigHandles {
     }),
   );
   sk.torso.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.18, 0.22, 0.08, 12)), whiteMat, [0, 0.66, 0]));
-  const knuckleMat = tracker.mat(
-    new THREE.MeshStandardMaterial({
-      color: '#b91c1c',
-      emissive: '#df1e26',
-      emissiveIntensity: 0.12,
-      metalness: 0.35,
-      roughness: 0.36,
-    }),
-  );
-  sk.lElbow.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.285, 0.1, 0.09)), knuckleMat, [0, -0.35, -0.11]));
-  sk.rFistGroup.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.285, 0.1, 0.09)), knuckleMat, [0, -0.02, -0.11]));
+  // Sculpted crimson hero gloves from buildCoreBlockSkeleton form Saitama's clean rounded fists
 
-  // Prominent Dual Solid Glossy Black Shoulder Cape Clasp Buttons (#111114)
+  // Neat Dual Glossy Black Shoulder Cape Clasp Buttons (#111114)
   const claspMat = tracker.mat(
     new THREE.MeshStandardMaterial({color: '#111114', metalness: 0.72, roughness: 0.22}),
   );
-  const claspGeo = tracker.geo(new THREE.CylinderGeometry(0.072, 0.072, 0.055, 16));
-  sk.torso.add(makeMesh(claspGeo, claspMat, [-0.24, 0.56, -0.19], [Math.PI / 2, 0, 0]));
-  sk.torso.add(makeMesh(claspGeo, claspMat, [0.24, 0.56, -0.19], [Math.PI / 2, 0, 0]));
+  const claspGeo = tracker.geo(new THREE.CylinderGeometry(0.052, 0.052, 0.045, 16));
+  sk.torso.add(makeMesh(claspGeo, claspMat, [-0.23, 0.56, -0.185], [Math.PI / 2, 0, 0]));
+  sk.torso.add(makeMesh(claspGeo, claspMat, [0.23, 0.56, -0.185], [Math.PI / 2, 0, 0]));
 
   // Clean Bright White 4-Segment Cape (#F8FAFC outer face, #DCE3EC shaded underside) with Electric-Cobalt Hem Trim!
   // Strictly anchored to the UPPER BACK (+Z, opposite the -Z face/V-collar/buckle/clasp buttons)!
@@ -1802,11 +1878,11 @@ export function buildTitanZeroRig(): HeroRigHandles {
   const capeSegMats = [capeOuterMat, capeOuterMat, capeOuterMat, capeOuterMat, capeOuterMat, capeUnderMat];
   const capeTrimMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#2563eb',
-      emissive: '#2563eb',
-      emissiveIntensity: 0.12,
-      roughness: 0.62,
-      metalness: 0.08,
+      color: '#e2e8f0',
+      emissive: '#e2e8f0',
+      emissiveIntensity: 0.1,
+      roughness: 0.58,
+      metalness: 0.1,
       side: THREE.DoubleSide,
     }),
   );
@@ -1875,36 +1951,34 @@ export function buildTitanZeroRig(): HeroRigHandles {
 }
 
 // ============================================================================
-// 2. SOLARIS — Starborn Martial Artist (Pearl-Indigo Tunic + 10-Spike Solar Crown!)
+// 2. GOKU — Saiyan Warrior (Vibrant Orange Gi, Royal Blue Sash & Jet-Black -> Super Saiyan Gold Spiky Hair!)
 // ============================================================================
 export function buildSolarisRig(): HeroRigHandles {
   const tracker = new RigResourceTracker();
   const sk = buildCoreBlockSkeleton(
     {
       heroId: 'solaris',
-      suitColor: '#f8fafc',
-      pantsColor: '#1e1b4b',
-      sleeveUpperColor: '#f8fafc',
+      suitColor: '#f97316',
+      pantsColor: '#ea580c',
+      sleeveUpperColor: '#1d4ed8',
       sleeveLowerColor: '#f5c7a3',
       gloveColor: '#f5c7a3',
-      bootColor: '#1e1b4b',
-      bootSoleColor: '#e2e8f0',
+      bootColor: '#1e3a8a',
+      bootSoleColor: '#f8fafc',
       bootRoughness: 0.42,
       bootTrimColor: '#facc15',
       skinColor: '#f5c7a3',
-      beltColor: '#1e1b4b',
+      beltColor: '#1d4ed8',
       nightFabricLift: true,
-      cuffColor: '#10b981', // Radiant emerald-teal martial wrist wraps!
+      cuffColor: '#1d4ed8', // Iconic royal-blue martial wristbands!
     },
     tracker,
   );
 
-  // Crisp vertical electric-cyan boot center stripe detail
+  // Classic crimson boot center stripe detail
   const stripeMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#22d3ee',
-      emissive: '#06b6d4',
-      emissiveIntensity: 0.42,
+      color: '#dc2626',
       roughness: 0.48,
       metalness: 0.08,
     }),
@@ -1912,21 +1986,21 @@ export function buildSolarisRig(): HeroRigHandles {
   sk.lKnee.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.055, 0.17, 0.04)), stripeMat, [0, -0.35, -0.19]));
   sk.rKnee.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.055, 0.17, 0.04)), stripeMat, [0, -0.35, -0.19]));
 
-  // Thick Sculpted Emerald-Indigo Waist Sash + 2 Articulated Dangling Cloth Ends at his rear-side hip!
+  // Thick Sculpted Royal-Blue Martial Waist Sash + 2 Articulated Dangling Cloth Ends!
   const sashMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#10b981',
-      emissive: '#10b981',
-      emissiveIntensity: 0.12,
+      color: '#1d4ed8',
+      emissive: '#1d4ed8',
+      emissiveIntensity: 0.1,
       roughness: 0.62,
       metalness: 0.08,
     }),
   );
   const sashKnotMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#312e81',
-      emissive: '#312e81',
-      emissiveIntensity: 0.12,
+      color: '#1e3a8a',
+      emissive: '#1e3a8a',
+      emissiveIntensity: 0.1,
       roughness: 0.62,
       metalness: 0.08,
     }),
@@ -1944,55 +2018,53 @@ export function buildSolarisRig(): HeroRigHandles {
   solarisSash2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.076, 0.38, 0.036)), sashKnotMat, [0, -0.19, 0], [0, 0, -0.1]));
   sk.hips.add(solarisSash2);
 
-  // Dedicated hairGroup: 10-Cluster Sculpted Sweeping Star-Crest Spiky Hair Crown
-  // Exposes setGoldenHair(enabled) switching cleanly to bright emissive gold (#FFE033, emissiveIntensity 1.4)!
+  // Dedicated hairGroup: Iconic Jet-Black Wild Spiky Saiyan Hair -> Radiant Super Saiyan Gold (#FFE033)!
   const hairGroup = new THREE.Group();
   sk.hairPivot.add(hairGroup);
   const hairMats: THREE.MeshStandardMaterial[] = [];
   const hairCapMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#1e1b4b',
-      emissive: '#312e81',
-      emissiveIntensity: 0.2,
-      roughness: 0.38,
-      metalness: 0.22,
+      color: '#11131a',
+      emissive: '#090b10',
+      emissiveIntensity: 0.12,
+      roughness: 0.42,
+      metalness: 0.16,
     }),
   );
   hairMats.push(hairCapMat);
-  hairGroup.add(
-    makeMesh(
-      tracker.geo(new THREE.SphereGeometry(0.245, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56)),
-      hairCapMat,
-      [0, 0.11, 0.02],
-    ),
-  );
+  // Contoured rounded scalp crown + back hair hugging the sculpted oval head seamlessly
+  const gokuCrownGeo = tracker.geo(new THREE.SphereGeometry(0.244, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62));
+  gokuCrownGeo.scale(0.97, 0.92, 0.96);
+  hairGroup.add(makeMesh(gokuCrownGeo, hairCapMat, [0, 0.068, 0.014]));
+  const gokuBackHairGeo = tracker.geo(new THREE.SphereGeometry(0.232, 16, 10));
+  gokuBackHairGeo.scale(0.94, 0.88, 0.58);
+  hairGroup.add(makeMesh(gokuBackHairGeo, hairCapMat, [0, 0.04, 0.096]));
 
-  // 10 distinct tapered curved spike clusters (swept-back celestial star-crown silhouette)
+  // Iconic asymmetrical wild Saiyan spikes (big sweeping left/right/top flares + downward forehead bangs!)
   const spikeDefs: Array<[number, number, number, number, number, number, number, number]> = [
-    // Center rising solar crown spikes
-    [0, 0.42, 0.04, 0.26, 0, 0, 0.13, 0.56],
-    [0, 0.34, 0.2, 0.84, 0, 0, 0.122, 0.52],
-    // Left sweeping wing locks
-    [-0.21, 0.36, 0.04, 0.22, 0, 0.62, 0.118, 0.52],
-    [-0.32, 0.23, 0.06, 0.28, 0, 1.08, 0.112, 0.48],
-    [-0.26, 0.09, 0.12, 0.38, 0, 1.32, 0.098, 0.44],
-    // Right sweeping wing locks
-    [0.21, 0.36, 0.04, 0.22, 0, -0.62, 0.118, 0.52],
-    [0.32, 0.23, 0.06, 0.28, 0, -1.08, 0.112, 0.48],
-    [0.26, 0.09, 0.12, 0.38, 0, -1.32, 0.098, 0.44],
-    // 2 Sharp curved bangs framing the forehead cleanly above eyes
-    [-0.1, 0.22, -0.22, -0.78, 0, 0.26, 0.072, 0.28],
-    [0.1, 0.22, -0.22, -0.78, 0, -0.26, 0.072, 0.28],
+    // Sweeping crown & side Saiyan spikes
+    [0.02, 0.43, 0.02, 0.14, 0, 0.06, 0.135, 0.52],
+    [0, 0.34, 0.18, 0.72, 0, 0, 0.125, 0.5],
+    [-0.2, 0.37, 0.04, 0.18, 0, 0.62, 0.125, 0.52],
+    [-0.34, 0.24, 0.05, 0.22, 0, 1.12, 0.118, 0.52],
+    [-0.31, 0.09, 0.1, 0.3, 0, 1.38, 0.105, 0.46],
+    [0.2, 0.37, 0.04, 0.18, 0, -0.58, 0.122, 0.5],
+    [0.35, 0.25, 0.05, 0.22, 0, -1.08, 0.116, 0.5],
+    [0.31, 0.1, 0.1, 0.3, 0, -1.35, 0.102, 0.44],
+    // 3 Downward-pointing iconic forehead bangs hanging over brow (rx ≈ PI!)
+    [-0.14, 0.15, -0.238, Math.PI - 0.12, 0, -0.22, 0.068, 0.21],
+    [0.01, 0.14, -0.24, Math.PI - 0.1, 0, 0.08, 0.072, 0.23],
+    [0.14, 0.15, -0.238, Math.PI - 0.12, 0, 0.22, 0.066, 0.2],
   ];
 
   for (const s of spikeDefs) {
     const m = tracker.mat(
       new THREE.MeshStandardMaterial({
-        color: '#1e1b4b',
-        emissive: '#312e81',
-        emissiveIntensity: 0.22,
-        roughness: 0.36,
-        metalness: 0.26,
+        color: '#11131a',
+        emissive: '#090b10',
+        emissiveIntensity: 0.12,
+        roughness: 0.38,
+        metalness: 0.18,
       }),
     );
     hairMats.push(m);
@@ -2006,34 +2078,34 @@ export function buildSolarisRig(): HeroRigHandles {
     );
   }
 
-  // Floating Emerald Starborn Halo Ring behind Solaris's shoulders (+Z back)
+  // Golden Super Saiyan Ki Ring behind shoulders (hidden in base form, revealed during Super Saiyan!)
   const halo = new THREE.Group();
   halo.position.set(0, 0.46, 0.32);
+  halo.visible = false;
   const haloMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#34d399',
-      emissive: '#34d399',
+      color: '#ffe033',
+      emissive: '#f59e0b',
       emissiveIntensity: 1.9,
       toneMapped: false,
     }),
   );
-  halo.add(makeMesh(tracker.geo(new THREE.TorusGeometry(0.4, 0.04, 10, 28)), haloMat, [0, 0, 0], undefined, false));
+  halo.add(makeMesh(tracker.geo(new THREE.TorusGeometry(0.4, 0.036, 10, 28)), haloMat, [0, 0, 0], undefined, false));
   sk.torso.add(halo);
 
   const setGoldenHair = (enabled: boolean) => {
     for (const hm of hairMats) {
       if (enabled) {
         hm.color.set('#ffe033');
-        hm.emissive.set('#ffe033');
-        hm.emissiveIntensity = 1.4;
+        hm.emissive.set('#facc15');
+        hm.emissiveIntensity = 1.45;
       } else {
-        hm.color.set('#1e1b4b');
-        hm.emissive.set('#312e81');
-        hm.emissiveIntensity = 0.22;
+        hm.color.set('#11131a');
+        hm.emissive.set('#090b10');
+        hm.emissiveIntensity = 0.12;
       }
     }
-    haloMat.color.set(enabled ? '#ffe033' : '#34d399');
-    haloMat.emissive.set(enabled ? '#f59e0b' : '#34d399');
+    halo.visible = enabled;
   };
 
   return {
@@ -2075,47 +2147,45 @@ export function buildSolarisRig(): HeroRigHandles {
 }
 
 // ============================================================================
-// 3. KAZE — Tempest Cyber-Runner (14 Spiky Teal Tufts + Engraved Cyclone Band!)
+// 3. NARUTO — Seventh Shinobi (Spiky Golden-Blonde Hair, Forehead Headband, Orange/Black Jacket!)
 // ============================================================================
 export function buildKazeRig(): HeroRigHandles {
   const tracker = new RigResourceTracker();
   const sk = buildCoreBlockSkeleton(
     {
       heroId: 'kaze',
-      suitColor: '#0d9488',
-      pantsColor: '#1e293b',
-      sleeveUpperColor: '#161820', // Matte charcoal black outer shoulder/upper sleeve
-      sleeveLowerColor: '#0d9488', // Vivid storm-teal lower sleeve
-      gloveColor: '#0e7490',
-      gloveRoughness: 0.42,
-      bootColor: '#18223a',
-      bootSoleColor: '#e2e8f0',
-      bootRoughness: 0.44,
-      bootTrimColor: '#22d3ee',
+      suitColor: '#f97316',
+      pantsColor: '#f97316',
+      sleeveUpperColor: '#161820', // Matte black upper shoulders & sleeve tops
+      sleeveLowerColor: '#f97316', // Classic bright orange lower sleeves
+      gloveColor: '#f5c7a3', // Bare hands with black wrist bands
+      gloveRoughness: 0.54,
+      bootColor: '#18223a', // Dark navy shinobi sandals
+      bootSoleColor: '#0f172a',
+      bootRoughness: 0.5,
+      bootTrimColor: '#f8fafc', // White ankle wraps
       skinColor: '#f5c7a3',
       beltColor: '#161820',
       nightFabricLift: true,
-      cuffColor: '#22d3ee',
+      cuffColor: '#161820',
     },
     tracker,
   );
 
-  // High-collar track jacket neck rim + crisp white inner collar trim + amber cyclone shoulder patch on left arm
+  // High-collar orange/black track jacket neck rim + crisp white inner trim + red spiral shoulder patch
   const collarMat = tracker.mat(
     new THREE.MeshStandardMaterial({
       color: '#161820',
       emissive: '#161820',
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.1,
       roughness: 0.62,
       metalness: 0.08,
     }),
   );
   const cyanTrimMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#22d3ee',
-      emissive: '#22d3ee',
-      emissiveIntensity: 0.35,
-      roughness: 0.52,
+      color: '#18223a',
+      roughness: 0.62,
       metalness: 0.08,
     }),
   );
@@ -2123,16 +2193,14 @@ export function buildKazeRig(): HeroRigHandles {
     new THREE.MeshStandardMaterial({
       color: '#ffffff',
       emissive: '#ffffff',
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.12,
       roughness: 0.62,
       metalness: 0.08,
     }),
   );
   const patchMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#f59e0b',
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.16,
+      color: '#dc2626',
       roughness: 0.5,
       metalness: 0.08,
     }),
@@ -2207,18 +2275,20 @@ export function buildKazeRig(): HeroRigHandles {
   plateTex.colorSpace = THREE.SRGBColorSpace;
   plateTex.needsUpdate = true;
   const plateMat = tracker.mat(
-    new THREE.MeshStandardMaterial({map: plateTex, metalness: 0.75, roughness: 0.25}),
+    new THREE.MeshStandardMaterial({map: plateTex, metalness: 0.9, roughness: 0.16}),
   );
   const silverSideMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#cbd5e1', metalness: 0.75, roughness: 0.25}),
+    new THREE.MeshStandardMaterial({color: '#cbd5e1', metalness: 0.9, roughness: 0.16}),
   );
 
-  sk.hairPivot.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.475, 0.105, 0.455)), bandMat, [0, 0.155, 0]));
+  const kazeBandGeo = tracker.geo(new THREE.CylinderGeometry(0.236, 0.236, 0.098, 22));
+  kazeBandGeo.scale(0.97, 1, 0.95);
+  sk.hairPivot.add(makeMesh(kazeBandGeo, bandMat, [0, 0.148, 0.002]));
   sk.hairPivot.add(
     makeMesh(
-      tracker.geo(new THREE.BoxGeometry(0.28, 0.095, 0.04)),
+      tracker.geo(new THREE.BoxGeometry(0.24, 0.088, 0.034)),
       [silverSideMat, silverSideMat, silverSideMat, silverSideMat, silverSideMat, plateMat],
-      [0, 0.155, -0.232],
+      [0, 0.148, -0.224],
     ),
   );
 
@@ -2237,13 +2307,16 @@ export function buildKazeRig(): HeroRigHandles {
   );
   sk.hairPivot.add(kazeRibbon1, kazeRibbon2);
 
-  // 14 Layered Frosty-Teal & Pale-Cyan Spiky Hair Tufts Bursting Around the Forehead Band!
+  // 14 Layered Bright Golden-Blonde Spiky Hair Tufts + Fitted Crown Cap Above the Forehead Headband!
   const hairTealMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#2dd4bf', emissive: '#0f766e', emissiveIntensity: 0.18, roughness: 0.42}),
+    new THREE.MeshStandardMaterial({color: '#facc15', emissive: '#eab308', emissiveIntensity: 0.12, roughness: 0.42}),
   );
   const hairTipMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#a5f3fc', emissive: '#06b6d4', emissiveIntensity: 0.2, roughness: 0.36}),
+    new THREE.MeshStandardMaterial({color: '#fde047', emissive: '#facc15', emissiveIntensity: 0.12, roughness: 0.38}),
   );
+  const kazeCrownGeo = tracker.geo(new THREE.SphereGeometry(0.242, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  kazeCrownGeo.scale(0.96, 0.84, 0.95);
+  sk.hairPivot.add(makeMesh(kazeCrownGeo, hairTealMat, [0, 0.12, 0.008]));
   const kazeTufts: Array<[number, number, number, number, number, number, number, number]> = [
     [0, 0.36, -0.02, -0.1, 0, 0, 0.1, 0.36],
     [-0.12, 0.34, -0.05, -0.2, 0, 0.42, 0.095, 0.34],
@@ -2271,11 +2344,11 @@ export function buildKazeRig(): HeroRigHandles {
     );
   });
 
-  // 3-Segment Fluttering Cyan Aero-Scarf strictly behind Kaze's Upper Back (+Z)
+  // 3-Segment Fluttering Crimson-Orange Hokage-Style Back Ribbon Scarf (cleanly behind +Z)
   const scarfMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#06b6d4',
-      emissive: '#06b6d4',
+      color: '#dc2626',
+      emissive: '#991b1b',
       emissiveIntensity: 0.12,
       roughness: 0.62,
       metalness: 0.08,
@@ -2284,15 +2357,15 @@ export function buildKazeRig(): HeroRigHandles {
   );
   const capeSeg1 = new THREE.Group();
   capeSeg1.position.set(0, 0.62, 0.21);
-  capeSeg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.28, 0.4, 0.04)), scarfMat, [0, -0.2, 0.025]));
+  capeSeg1.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.22, 0.36, 0.036)), scarfMat, [0, -0.18, 0.025]));
   sk.torso.add(capeSeg1);
   const capeSeg2 = new THREE.Group();
-  capeSeg2.position.set(0, -0.4, 0.025);
-  capeSeg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.22, 0.38, 0.036)), scarfMat, [0, -0.19, 0.015]));
+  capeSeg2.position.set(0, -0.36, 0.025);
+  capeSeg2.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.18, 0.34, 0.032)), scarfMat, [0, -0.17, 0.015]));
   capeSeg1.add(capeSeg2);
   const capeSeg3 = new THREE.Group();
-  capeSeg3.position.set(0, -0.38, 0.015);
-  capeSeg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.16, 0.34, 0.032)), scarfMat, [0, -0.17, 0.015]));
+  capeSeg3.position.set(0, -0.34, 0.015);
+  capeSeg3.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.14, 0.3, 0.028)), scarfMat, [0, -0.15, 0.015]));
   capeSeg2.add(capeSeg3);
 
   // 3 Articulated Translucent Amber-Orange Energy Tails Attached Smoothly to Lower Back (+Z)!
@@ -2386,97 +2459,98 @@ export function buildKazeRig(): HeroRigHandles {
 }
 
 // ============================================================================
-// 4. VECTOR — Coil Captain (Aviator Cap + Goggles, Burgundy Vest, Slate Cargo Shorts!)
+// 4. LUFFY — Straw Hat Captain (Golden Straw Hat + Red Band, Red Vest, Blue Denim Shorts & Gear 5!)
 // ============================================================================
 export function buildVectorRig(): HeroRigHandles {
   const tracker = new RigResourceTracker();
   const sk = buildCoreBlockSkeleton(
     {
       heroId: 'vector',
-      suitColor: '#be123c',
-      pantsColor: '#0f4c5c', // Slate-teal cargo shorts
-      sleeveUpperColor: '#edbe96', // Sleeveless open vest!
-      sleeveLowerColor: '#edbe96',
-      gloveColor: '#ea580c', // Elastic bronze-orange brawler wraps
-      bootColor: '#451a03',
-      bootTrimColor: '#facc15',
+      suitColor: '#dc2626',
+      pantsColor: '#2563eb', // Classic blue denim cuffed shorts!
+      sleeveUpperColor: '#dc2626', // Short red cardigan shoulders
+      sleeveLowerColor: '#edbe96', // Bare arms
+      gloveColor: '#edbe96', // Bare fists!
+      bootColor: '#92400e', // Classic straw/leather pirate sandals
+      bootTrimColor: '#78350f',
       skinColor: '#edbe96',
       beltColor: '#facc15',
-      cuffColor: '#ea580c',
-      shortsCuffColor: '#f8fafc', // Ribbed white-silver cuffs on shorts!
+      shortsCuffColor: '#f8fafc', // Fluffy white cuffs on blue shorts!
     },
     tracker,
   );
 
-  // Sculpted open vest shoulder flaps so the sleeveless silhouette reads cleanly in 3D
+  // Sculpted open red vest flaps so the sleeveless/open-front silhouette reads cleanly in 3D
   const vestFlapMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#be123c', roughness: 0.52, metalness: 0.16}),
+    new THREE.MeshStandardMaterial({color: '#dc2626', roughness: 0.56, metalness: 0.08}),
   );
   sk.torso.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.18, 0.64, 0.07)), vestFlapMat, [-0.23, 0.32, -0.17]));
   sk.torso.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.18, 0.64, 0.07)), vestFlapMat, [0.23, 0.32, -0.17]));
 
-  // Retro-Futuristic Brass-and-Cobalt Aviator Cap + Pushed-Up Glowing Amber Flight Goggles tilted slightly back!
+  // Iconic Woven Golden Straw Hat + Wide Circular Brim + Bold Vivid Crimson Ribbon Band!
   const capGroup = new THREE.Group();
-  capGroup.position.set(0, 0.21, 0.02);
-  capGroup.rotation.x = 0.16; // Tilted slightly back!
+  capGroup.position.set(0, 0.235, 0.01);
+  capGroup.rotation.x = 0.04; // Clean slight tilt so the crimson ribbon band & yellow dome shine!
+  const strawTex = tracker.tex(createStrawWeaveTexture());
   const capMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#d97706', roughness: 0.48, metalness: 0.25}),
+    new THREE.MeshStandardMaterial({map: strawTex, color: '#facc15', roughness: 0.62, metalness: 0.08}),
   );
   const capBandMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#1d4ed8', roughness: 0.42, metalness: 0.28}),
-  );
-  const goggleFrameMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#334155', metalness: 0.85, roughness: 0.22}),
-  );
-  const goggleLensMat = tracker.mat(
-    new THREE.MeshStandardMaterial({
-      color: '#38bdf8',
-      emissive: '#0284c7',
-      emissiveIntensity: 0.9,
-      metalness: 0.6,
-      roughness: 0.12,
-    }),
+    new THREE.MeshStandardMaterial({color: '#dc2626', roughness: 0.42, metalness: 0.12}),
   );
 
-  // Aviator dome + angled front visor bill + cobalt strap
+  // Tall rounded straw dome crown
+  const domeMesh = makeMesh(
+    tracker.geo(new THREE.SphereGeometry(0.285, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+    capMat,
+    [0, 0.015, 0],
+  );
+  domeMesh.scale.set(1.0, 1.15, 1.0);
+  capGroup.add(domeMesh);
+  // Wide signature circular straw hat brim
   capGroup.add(
     makeMesh(
-      tracker.geo(new THREE.SphereGeometry(0.275, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+      tracker.geo(new THREE.CylinderGeometry(0.55, 0.58, 0.042, 24)),
       capMat,
-      [0, -0.02, 0],
+      [0, 0.0, 0],
     ),
   );
+  // Iconic vivid crimson ribbon band clearly visible above the brim!
   capGroup.add(
-    makeMesh(tracker.geo(new THREE.BoxGeometry(0.46, 0.045, 0.24)), capMat, [0, 0.0, -0.24], [0.12, 0, 0]),
+    makeMesh(
+      tracker.geo(new THREE.CylinderGeometry(0.294, 0.302, 0.115, 22)),
+      capBandMat,
+      [0, 0.072, 0],
+    ),
   );
-  capGroup.add(
-    makeMesh(tracker.geo(new THREE.CylinderGeometry(0.278, 0.278, 0.072, 18)), capBandMat, [0, 0.04, 0]),
-  );
-  // Twin pushed-up brass/cyan flight goggles on front of aviator cap
-  for (const gx of [-0.105, 0.105]) {
-    capGroup.add(makeMesh(tracker.geo(new THREE.TorusGeometry(0.068, 0.018, 8, 16)), goggleFrameMat, [gx, 0.08, -0.25]));
-    capGroup.add(makeMesh(tracker.geo(new THREE.CircleGeometry(0.056, 14)), goggleLensMat, [gx, 0.08, -0.255], [0, Math.PI, 0], false));
-  }
   sk.hairPivot.add(capGroup);
 
-  // Messy Spiky Dark-Espresso Hair Bangs Peeking Across Forehead & Sides
+  // Contoured Jet-Black Hair Cap Underneath Hat + Messy Downward-Hanging Bangs Across Forehead & Sides!
   const espressoHairMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#231712', roughness: 0.62}),
+    new THREE.MeshStandardMaterial({color: '#11131a', roughness: 0.52}),
   );
+  const luffyCrownGeo = tracker.geo(new THREE.SphereGeometry(0.24, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.58));
+  luffyCrownGeo.scale(0.96, 0.88, 0.95);
+  sk.hairPivot.add(makeMesh(luffyCrownGeo, espressoHairMat, [0, 0.075, 0.012]));
+  const luffyBackHairGeo = tracker.geo(new THREE.SphereGeometry(0.228, 16, 10));
+  luffyBackHairGeo.scale(0.94, 0.82, 0.58);
+  sk.hairPivot.add(makeMesh(luffyBackHairGeo, espressoHairMat, [0, 0.04, 0.098]));
   const bangs: Array<[number, number, number, number, number, number]> = [
-    [-0.16, 0.16, -0.22, -0.7, 0, 0.38],
-    [-0.05, 0.17, -0.23, -0.78, 0, 0.12],
-    [0.06, 0.17, -0.23, -0.78, 0, -0.14],
-    [0.16, 0.16, -0.22, -0.7, 0, -0.38],
-    [-0.24, 0.12, -0.04, 0.12, 0, 0.92],
-    [0.24, 0.12, -0.04, 0.12, 0, -0.92],
-    [-0.14, 0.12, 0.21, 0.65, 0, 0.28],
-    [0.14, 0.12, 0.21, 0.65, 0, -0.28],
+    // 4 messy downward-pointing forehead bangs right beneath the straw hat brim
+    [-0.16, 0.145, -0.232, Math.PI - 0.1, 0, -0.22],
+    [-0.055, 0.14, -0.235, Math.PI - 0.1, 0, -0.06],
+    [0.055, 0.14, -0.235, Math.PI - 0.1, 0, 0.08],
+    [0.16, 0.145, -0.232, Math.PI - 0.1, 0, 0.22],
+    // Sideburn tufts & nape tufts
+    [-0.235, 0.11, -0.06, Math.PI - 0.15, 0, -0.32],
+    [0.235, 0.11, -0.06, Math.PI - 0.15, 0, 0.32],
+    [-0.14, 0.06, 0.22, 0.48, 0, 0.24],
+    [0.14, 0.06, 0.22, 0.48, 0, -0.24],
   ];
   for (const b of bangs) {
     sk.hairPivot.add(
       makeMesh(
-        tracker.geo(new THREE.ConeGeometry(0.064, 0.19, 6)),
+        tracker.geo(new THREE.ConeGeometry(0.06, 0.175, 6)),
         espressoHairMat,
         [b[0], b[1], b[2]],
         [b[3], b[4], b[5]],
@@ -2484,7 +2558,7 @@ export function buildVectorRig(): HeroRigHandles {
     );
   }
 
-  // Pre-built Translucent Glowing White Floating Shoulder Cloud-Vapor Ring (hidden until setRadiantForm(true)!)
+  // Pre-built Translucent Glowing White Floating Shoulder Cloud-Vapor Ring (Gear 5 Awakening!)
   const vectorCloudRing = new THREE.Group();
   vectorCloudRing.position.set(0, 0.68, 0.08);
   vectorCloudRing.visible = false;
@@ -2520,16 +2594,16 @@ export function buildVectorRig(): HeroRigHandles {
     sk.torsoFrontMat.emissiveIntensity = enabled ? 0.6 : 0;
     sk.torsoBackMat.emissive.set(enabled ? '#e0f2fe' : '#000000');
     sk.torsoBackMat.emissiveIntensity = enabled ? 0.55 : 0;
-    vestFlapMat.color.set(enabled ? '#f8faff' : '#be123c');
+    vestFlapMat.color.set(enabled ? '#f8faff' : '#dc2626');
     vestFlapMat.emissive.set(enabled ? '#bae6fd' : '#000000');
     vestFlapMat.emissiveIntensity = enabled ? 0.52 : 0;
-    sk.pantsMat.color.set(enabled ? '#f8faff' : '#0f4c5c');
+    sk.pantsMat.color.set(enabled ? '#f8faff' : '#2563eb');
     sk.pantsMat.emissive.set(enabled ? '#e0f2fe' : '#000000');
     sk.pantsMat.emissiveIntensity = enabled ? 0.42 : 0;
-    capMat.color.set(enabled ? '#f8faff' : '#d97706');
+    capMat.color.set(enabled ? '#f8faff' : '#eab308');
     capMat.emissive.set(enabled ? '#f0f9ff' : '#000000');
     capMat.emissiveIntensity = enabled ? 0.68 : 0;
-    espressoHairMat.color.set(enabled ? '#f8faff' : '#231712');
+    espressoHairMat.color.set(enabled ? '#f8faff' : '#11131a');
     espressoHairMat.emissive.set(enabled ? '#e0f2fe' : '#000000');
     espressoHairMat.emissiveIntensity = enabled ? 0.55 : 0;
   };
@@ -2573,7 +2647,7 @@ export function buildVectorRig(): HeroRigHandles {
 }
 
 // ============================================================================
-// 5. AETHER-SIX — The Sovereign Prism (Taller Sleek Build + Prism Visor Reveal!)
+// 5. GOJO — Limitless Sorcerer (Tall Sleek Dark Uniform, Snowy-White Hair & Sleek Black Blindfold!)
 // ============================================================================
 export function buildAetherSixRig(): HeroRigHandles {
   const tracker = new RigResourceTracker();
@@ -2582,15 +2656,15 @@ export function buildAetherSixRig(): HeroRigHandles {
   const sk = buildCoreBlockSkeleton(
     {
       heroId: 'aether',
-      suitColor: '#14132d',
+      suitColor: '#111827',
       pantsColor: '#0f172a',
-      sleeveUpperColor: '#14132d',
-      sleeveLowerColor: '#14132d',
-      gloveColor: '#f8dec9',
+      sleeveUpperColor: '#111827',
+      sleeveLowerColor: '#111827',
+      gloveColor: '#efc8ab',
       bootColor: '#09090b',
-      bootTrimColor: '#a855f7',
-      skinColor: '#f8dec9',
-      beltColor: '#1e1b4b',
+      bootTrimColor: '#1e293b',
+      skinColor: '#efc8ab',
+      beltColor: '#0f172a',
       torsoSize: [0.58, 0.66, 0.32],
       baseHipY,
       baseHipsScale,
@@ -2598,51 +2672,44 @@ export function buildAetherSixRig(): HeroRigHandles {
     tracker,
   );
 
-  // Tall Sleek High-Collar Sovereign Coat Collar + Metallic Platinum Diamond Clasp!
+  // Tall Sleek High-Collar Dark Jujutsu Uniform Collar (sits cleanly beneath chin) + Subtle Metallic Swirl Button
   const collarMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#1e1b4b', roughness: 0.42, metalness: 0.25}),
+    new THREE.MeshStandardMaterial({color: '#111827', roughness: 0.52, metalness: 0.14}),
   );
   const platinumMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#e2e8f0', metalness: 0.92, roughness: 0.14}),
+    new THREE.MeshStandardMaterial({color: '#94a3b8', metalness: 0.85, roughness: 0.22}),
   );
-  const violetPipingMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#a855f7', emissive: '#9333ea', emissiveIntensity: 0.75}),
-  );
-  sk.torso.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.215, 0.225, 0.22, 14)), collarMat, [0, 0.71, 0]));
-  sk.torso.add(makeMesh(tracker.geo(new THREE.TorusGeometry(0.215, 0.016, 6, 18)), violetPipingMat, [0, 0.81, 0], [Math.PI / 2, 0, 0]));
-  sk.torso.add(makeMesh(tracker.geo(new THREE.OctahedronGeometry(0.055, 0)), platinumMat, [-0.04, 0.67, -0.215]));
+  sk.torso.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.185, 0.205, 0.14, 14)), collarMat, [0, 0.665, 0]));
+  sk.torso.add(makeMesh(tracker.geo(new THREE.CylinderGeometry(0.032, 0.032, 0.02, 12)), platinumMat, [-0.04, 0.635, -0.195], [Math.PI / 2, 0, 0]));
 
-  // Sleek Angular Dark-Obsidian Holographic Prism Visor covering the glowing cyan eyes underneath!
-  // Exposes setBlindfold(visible) & tiltVisor(tilted) so Q, R, X, and Intro reveal his radiant eyes!
+  // Contoured Matte-Black Fabric Blindfold wrapping smoothly around Gojo's sculpted oval head!
   const visorGroup = new THREE.Group();
-  visorGroup.position.set(0, 0.03, 0);
+  visorGroup.position.set(0, 0.032, 0);
   const visorBodyMat = tracker.mat(
-    new THREE.MeshStandardMaterial({color: '#0f1024', roughness: 0.34, metalness: 0.55}),
+    new THREE.MeshStandardMaterial({color: '#0c0f18', roughness: 0.82, metalness: 0.04}),
   );
-  const visorSlitMat = tracker.mat(
-    new THREE.MeshBasicMaterial({color: '#38bdf8', toneMapped: false}),
-  );
-  visorGroup.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.475, 0.145, 0.46)), visorBodyMat, [0, 0, 0]));
-  visorGroup.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.38, 0.026, 0.025)), visorSlitMat, [0, 0, -0.236], undefined, false));
+  const blindfoldGeo = tracker.geo(new THREE.CylinderGeometry(0.238, 0.232, 0.132, 24));
+  blindfoldGeo.scale(0.97, 1, 0.96);
+  visorGroup.add(makeMesh(blindfoldGeo, visorBodyMat, [0, 0, 0]));
   sk.hairPivot.add(visorGroup);
 
-  // Swept-Up Voluminous Crystalline Lavender-Silver Spiky Hair (12 sculpted swept-up layers!)
+  // Swept-Up Voluminous Snowy-White Spiky Hair (12 crisp pure-white & ice-silver layers!)
   const prismHairMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#f3e8ff',
-      emissive: '#a855f7',
-      emissiveIntensity: 0.16,
-      roughness: 0.3,
-      metalness: 0.22,
+      color: '#f8fafc',
+      emissive: '#e2e8f0',
+      emissiveIntensity: 0.14,
+      roughness: 0.34,
+      metalness: 0.08,
     }),
   );
   const silverLockMat = tracker.mat(
     new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
-      emissive: '#38bdf8',
+      color: '#ffffff',
+      emissive: '#bae6fd',
       emissiveIntensity: 0.12,
-      roughness: 0.28,
-      metalness: 0.28,
+      roughness: 0.3,
+      metalness: 0.1,
     }),
   );
   sk.hairPivot.add(
@@ -2677,19 +2744,42 @@ export function buildAetherSixRig(): HeroRigHandles {
     );
   });
 
-  // Pre-built Awakening Orbiting Spheres (prismOrbsGroup): 1 neon azure (#00BFFF) + 1 deep crimson (#FF2A4B), hidden until R Awakening!
+  // Pre-built Orbiting Limitless Spheres (prismOrbsGroup): Luminous Lapse Blue (#00BFFF) + Reversal Red (#FF2A4B) with white cores & additive halos!
   const prismOrbsGroup = new THREE.Group();
   prismOrbsGroup.position.set(0, 0.48, 0);
-  prismOrbsGroup.visible = false;
+  prismOrbsGroup.visible = true;
+  const whiteCoreMat = tracker.mat(
+    new THREE.MeshBasicMaterial({color: '#ffffff', toneMapped: false}),
+  );
   const azureOrbMat = tracker.mat(
-    new THREE.MeshBasicMaterial({color: '#00bfff', toneMapped: false}),
+    new THREE.MeshBasicMaterial({
+      color: '#00bfff',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }),
   );
   const crimsonOrbMat = tracker.mat(
-    new THREE.MeshBasicMaterial({color: '#ff2a4b', toneMapped: false}),
+    new THREE.MeshBasicMaterial({
+      color: '#ff2a4b',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }),
   );
-  const orbGeo = tracker.geo(new THREE.SphereGeometry(0.155, 12, 10));
-  prismOrbsGroup.add(makeMesh(orbGeo, azureOrbMat, [0.92, 0.08, 0], undefined, false));
-  prismOrbsGroup.add(makeMesh(orbGeo, crimsonOrbMat, [-0.92, -0.06, 0], undefined, false));
+  const coreGeo = tracker.geo(new THREE.SphereGeometry(0.068, 10, 8));
+  const haloGeo = tracker.geo(new THREE.SphereGeometry(0.155, 12, 10));
+  const orbitRingGeo = tracker.geo(new THREE.TorusGeometry(0.21, 0.016, 6, 18));
+  prismOrbsGroup.add(makeMesh(coreGeo, whiteCoreMat, [0.88, 0.1, 0], undefined, false));
+  prismOrbsGroup.add(makeMesh(haloGeo, azureOrbMat, [0.88, 0.1, 0], undefined, false));
+  prismOrbsGroup.add(makeMesh(orbitRingGeo, azureOrbMat, [0.88, 0.1, 0], [0.7, 0.4, 0], false));
+  prismOrbsGroup.add(makeMesh(coreGeo, whiteCoreMat, [-0.88, -0.06, 0], undefined, false));
+  prismOrbsGroup.add(makeMesh(haloGeo, crimsonOrbMat, [-0.88, -0.06, 0], undefined, false));
+  prismOrbsGroup.add(makeMesh(orbitRingGeo, crimsonOrbMat, [-0.88, -0.06, 0], [-0.7, 0.4, 0], false));
   sk.torso.add(prismOrbsGroup);
 
   const setVisor = (visible: boolean) => {
@@ -2749,21 +2839,21 @@ export function buildKensaiRig(): HeroRigHandles {
       pantsColor: '#0f172a',
       sleeveUpperColor: '#064e3b',
       sleeveLowerColor: '#064e3b',
-      gloveColor: '#f5c7a3',
+      gloveColor: '#f0c29e',
       bootColor: '#09090b',
       bootTrimColor: '#10b981',
-      skinColor: '#f5c7a3',
+      skinColor: '#f0c29e',
       beltColor: '#10b981',
       cuffColor: '#022c22',
     },
     tracker,
   );
 
-  // Thick Ribbed Jade-Emerald & Gold Obi Waist Belt + Open Midnight-Pine Long Coat Tails!
-  const obiMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#10b981', roughness: 0.62}));
+  // Thick Ribbed Moss-Green Haramaki Obi Waist Belt + Open Dark-Green Long Coat Tails!
+  const obiMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#16a34a', roughness: 0.64}));
   const coatMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#064e3b', roughness: 0.72}));
   const coatDarkMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#022c22', roughness: 0.76}));
-  const lapelTrimMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#34d399', roughness: 0.45}));
+  const lapelTrimMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#15803d', roughness: 0.48}));
 
   sk.hips.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.65, 0.21, 0.4)), obiMat, [0, 0.09, 0]));
   // Articulated Top-Hinged Long-Coat Lower Split Tail Panels (drape & sway cleanly backward +Z!)
@@ -2787,27 +2877,28 @@ export function buildKensaiRig(): HeroRigHandles {
   sk.torso.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.025, 0.56, 0.065)), lapelTrimMat, [-0.155, 0.36, -0.178], [0, 0, -0.12]));
   sk.torso.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.025, 0.56, 0.065)), lapelTrimMat, [0.155, 0.36, -0.178], [0, 0, 0.12]));
 
-  // Short Layered Spiky Deep-Jade & Seafoam-Tipped Hair (10 sculpted layers!)
-  const jadeHairMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#059669', roughness: 0.48}));
-  const seafoamHairMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#34d399', roughness: 0.42}));
-  sk.hairPivot.add(
-    makeMesh(
-      tracker.geo(new THREE.SphereGeometry(0.245, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)),
-      jadeHairMat,
-      [0, 0.1, 0.01],
-    ),
-  );
+  // Contoured Cropped Layered Spiky Moss-Green Hair (Zoro signature marimo-green rounded hair cap + dense short spikes!)
+  const jadeHairMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#15803d', roughness: 0.48}));
+  const seafoamHairMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#22c55e', roughness: 0.42}));
+  const zoroCrownGeo = tracker.geo(new THREE.SphereGeometry(0.244, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62));
+  zoroCrownGeo.scale(0.97, 0.92, 0.96);
+  sk.hairPivot.add(makeMesh(zoroCrownGeo, jadeHairMat, [0, 0.068, 0.012]));
+  const zoroBackHairGeo = tracker.geo(new THREE.SphereGeometry(0.232, 16, 10));
+  zoroBackHairGeo.scale(0.94, 0.88, 0.58);
+  sk.hairPivot.add(makeMesh(zoroBackHairGeo, jadeHairMat, [0, 0.045, 0.098]));
   const kensaiSpikes: Array<[number, number, number, number, number, number, number, number]> = [
-    [0, 0.32, -0.02, -0.1, 0, 0, 0.11, 0.28],
-    [-0.14, 0.28, -0.02, -0.08, 0, 0.45, 0.1, 0.26],
-    [0.14, 0.28, -0.02, -0.08, 0, -0.45, 0.1, 0.26],
-    [-0.22, 0.2, 0.05, 0.18, 0, 0.85, 0.09, 0.23],
-    [0.22, 0.2, 0.05, 0.18, 0, -0.85, 0.09, 0.23],
-    [0, 0.25, 0.16, 0.58, 0, 0, 0.11, 0.27],
-    [-0.12, 0.2, 0.18, 0.65, 0, 0.36, 0.09, 0.24],
-    [0.12, 0.2, 0.18, 0.65, 0, -0.36, 0.09, 0.24],
-    [-0.08, 0.23, -0.17, -0.62, 0, 0.22, 0.075, 0.21],
-    [0.08, 0.23, -0.17, -0.62, 0, -0.22, 0.075, 0.21],
+    [0, 0.35, -0.02, -0.08, 0, 0, 0.12, 0.24],
+    [-0.14, 0.33, -0.03, -0.08, 0, 0.36, 0.11, 0.23],
+    [0.14, 0.33, -0.03, -0.08, 0, -0.36, 0.11, 0.23],
+    [-0.22, 0.27, 0.04, 0.14, 0, 0.72, 0.1, 0.22],
+    [0.22, 0.27, 0.04, 0.14, 0, -0.72, 0.1, 0.22],
+    [0, 0.31, 0.15, 0.48, 0, 0, 0.12, 0.24],
+    [-0.14, 0.26, 0.17, 0.56, 0, 0.34, 0.1, 0.22],
+    [0.14, 0.26, 0.17, 0.56, 0, -0.34, 0.1, 0.22],
+    // Short spiky front hairline tufts pointing slightly down/forward
+    [-0.14, 0.16, -0.235, Math.PI - 0.16, 0, -0.18, 0.065, 0.15],
+    [0, 0.155, -0.238, Math.PI - 0.16, 0, 0, 0.07, 0.16],
+    [0.14, 0.16, -0.235, Math.PI - 0.16, 0, 0.18, 0.065, 0.15],
   ];
   kensaiSpikes.forEach((s, idx) => {
     sk.hairPivot.add(
@@ -2822,10 +2913,12 @@ export function buildKensaiRig(): HeroRigHandles {
 
   // Toggleable Dark Charcoal Forehead Headband (`setHeadband(visible)`) with 2 Top-Hinged Fluttering Back Ribbon Ties!
   const headbandGroup = new THREE.Group();
-  headbandGroup.position.set(0, 0.16, 0);
+  headbandGroup.position.set(0, 0.155, 0);
   headbandGroup.visible = false;
   const bandDarkMat = tracker.mat(new THREE.MeshStandardMaterial({color: '#111318', roughness: 0.65}));
-  headbandGroup.add(makeMesh(tracker.geo(new THREE.BoxGeometry(0.475, 0.1, 0.455)), bandDarkMat, [0, 0, 0]));
+  const zoroBandGeo = tracker.geo(new THREE.CylinderGeometry(0.24, 0.238, 0.096, 22));
+  zoroBandGeo.scale(0.97, 1, 0.95);
+  headbandGroup.add(makeMesh(zoroBandGeo, bandDarkMat, [0, 0, 0]));
 
   const kensaiBandTie1 = new THREE.Group();
   kensaiBandTie1.position.set(-0.06, 0, 0.235);
